@@ -4,7 +4,7 @@ beautifulsoup4==4.15.0
 bs4==0.0.2
 certifi==2026.6.17
 charset-normalizer==3.4.9
-Django==5.0
+Django==5.2.20
 fontawesomefree==6.6.0
 gunicorn==26.0.0
 h11==0.16.0
