@@ -55,6 +55,9 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # WhiteNoise 讓 gunicorn 在 DEBUG=False 時也能供應 /static/（含 admin CSS）；
+    # 官方要求放在 SecurityMiddleware 之後、其他 middleware 之前。
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -135,6 +138,22 @@ STATIC_URL = '/static/'
 STATICFILES_DIRS = [
     BASE_DIR / 'mystaticfiles'
 ]
+
+# collectstatic 的輸出目錄（Render build 時產生，不進 git）；WhiteNoise 從這裡供應檔案。
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# 用 CompressedStaticFilesStorage（只壓縮、不加 hash），不用 CompressedManifest...：
+# Manifest 版在沒有先跑 collectstatic 的環境（如本機直接跑 manage.py test）會讓所有
+# 用到 {% static %} 的頁面丟 ValueError；漏列的靜態檔在正式環境也會變成 500。
+# 代價是檔名不帶 hash、瀏覽器快取較短，對這個小專案可接受。
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/3.2/ref/settings/#default-auto-field

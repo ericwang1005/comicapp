@@ -5,3 +5,4 @@ venv/
 chromedriver
 .DS_Store
 .env
+staticfiles/
