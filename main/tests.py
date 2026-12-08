@@ -1,12 +1,29 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 
 from main.models import Comic
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class ProxiedHttpsClient(Client):
+    """模擬 Render：TLS 在邊緣終結，轉給 gunicorn 的請求帶 X-Forwarded-Proto: https。
+    正式環境開了 SECURE_SSL_REDIRECT，不帶這個標頭的請求會被 301 轉到 https。"""
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('HTTP_X_FORWARDED_PROTO', 'https')
+        super().__init__(*args, **kwargs)
 
 
 class ViewSmokeTests(TestCase):
     """基本 smoke test：確認各頁面可正常回應，且首頁已從即時爬蟲抽離為讀 DB。"""
+
+    client_class = ProxiedHttpsClient
 
     def test_index_empty_db_returns_200(self):
         """DB 為空時首頁仍正常渲染（不再依賴即時爬蟲開 Chrome）。"""
@@ -74,3 +91,54 @@ class CsrfProxyRegressionTest(TestCase):
             resp.status_code, 403,
             'admin 登入被 CSRF Origin 檢查誤判 403，請確認 settings 的 '
             'SECURE_PROXY_SSL_HEADER 設定仍在')
+
+
+@override_settings(SECURE_SSL_REDIRECT=True)
+class SslRedirectTests(TestCase):
+    """正式環境的 HTTPS 轉址：純 http 要被轉到 https；Render 轉發的請求
+    （帶 X-Forwarded-Proto: https）不可再被轉址，否則會無限轉址。"""
+
+    def test_plain_http_is_redirected_to_https(self):
+        resp = self.client.get('/home.html')
+        self.assertEqual(resp.status_code, 301)
+        self.assertTrue(resp['Location'].startswith('https://'))
+
+    def test_request_forwarded_as_https_is_not_redirected(self):
+        resp = self.client.get('/home.html', HTTP_X_FORWARDED_PROTO='https')
+        self.assertEqual(resp.status_code, 200)
+
+
+class SettingsSecurityTests(TestCase):
+    """用子行程重新載入 settings，鎖住 DEBUG／SECRET_KEY 環境變數的三種組合。
+    （測試行程本身的 settings 已載入，而且 test runner 會強制 DEBUG=False，
+    只能用新的行程看 settings.py 在各種環境變數下的真實結果。）"""
+
+    PROBE = (
+        'import django, os; os.environ["DJANGO_SETTINGS_MODULE"] = "comicapp.settings"; '
+        'django.setup(); from django.conf import settings as s; '
+        'print(s.DEBUG, s.SESSION_COOKIE_SECURE, s.CSRF_COOKIE_SECURE, '
+        's.SECURE_SSL_REDIRECT, s.SECRET_KEY.startswith("django-insecure-"))'
+    )
+
+    def run_probe(self, **env_overrides):
+        env = {k: v for k, v in os.environ.items() if k not in ('DEBUG', 'SECRET_KEY')}
+        env.update(env_overrides)
+        env['PYTHONDONTWRITEBYTECODE'] = '1'
+        return subprocess.run([sys.executable, '-c', self.PROBE], cwd=BASE_DIR,
+                              env=env, capture_output=True, text=True)
+
+    def test_production_without_secret_key_refuses_to_start(self):
+        r = self.run_probe()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('ImproperlyConfigured', r.stderr)
+        self.assertIn('SECRET_KEY', r.stderr)
+
+    def test_production_with_secret_key_enables_https_settings(self):
+        r = self.run_probe(SECRET_KEY='unit-test-secret-key')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.split(), ['False', 'True', 'True', 'True', 'False'])
+
+    def test_local_debug_uses_dev_fallback_and_plain_http(self):
+        r = self.run_probe(DEBUG='True')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.split(), ['True', 'False', 'False', 'False', 'True'])

@@ -20,15 +20,25 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/3.2/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-# 正式環境用環境變數 SECRET_KEY 提供；本機開發用下方 fallback（此值已輪換，舊金鑰作廢）。
-SECRET_KEY = os.environ.get(
-    'SECRET_KEY',
-    'django-insecure-d1wyd0u8)07h$cc0kf(5p^xe=f!5s@9rn^#v7^cpunwzwdj3z%')
-
 # SECURITY WARNING: don't run with debug turned on in production!
 # 預設 False（安全）。本機開發用 `DEBUG=True python manage.py runserver` 開啟。
 DEBUG = os.environ.get('DEBUG', 'False') == 'True'
+
+# SECURITY WARNING: keep the secret key used in production secret!
+# 正式環境（DEBUG=False）一定要用環境變數 SECRET_KEY；沒設就拒絕啟動。
+# 理由：下方 fallback 值在 repo 裡是公開的，拿它簽 session／CSRF 等於沒有金鑰，
+# 而默默退回 fallback 的話，忘了設環境變數也不會有人發現。
+# 只有本機開發（DEBUG=True）才允許用 fallback。
+_DEV_FALLBACK_SECRET_KEY = 'django-insecure-d1wyd0u8)07h$cc0kf(5p^xe=f!5s@9rn^#v7^cpunwzwdj3z%'
+SECRET_KEY = os.environ.get('SECRET_KEY', '')
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = _DEV_FALLBACK_SECRET_KEY
+    else:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured(
+            '正式環境（DEBUG=False）必須設定環境變數 SECRET_KEY；'
+            '本機開發請改用 DEBUG=True 啟動。')
 
 ALLOWED_HOSTS = ['comicapp-wccw.onrender.com', '127.0.0.1']
 
@@ -37,6 +47,14 @@ ALLOWED_HOSTS = ['comicapp-wccw.onrender.com', '127.0.0.1']
 # 會把 https 來源的表單提交（含 admin 登入）誤判為 403。
 CSRF_TRUSTED_ORIGINS = ['https://comicapp-wccw.onrender.com']
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# 正式環境（DEBUG=False）：cookie 只走 HTTPS、HTTP 一律轉址到 HTTPS。
+# 本機開發（DEBUG=True）用 http://127.0.0.1 時這三項必須關閉，否則登入與表單會失效。
+# 轉址判斷依賴上面的 SECURE_PROXY_SSL_HEADER，否則在 Render 上會無限轉址。
+# HSTS（SECURE_HSTS_SECONDS）刻意不開：瀏覽器記住後很難撤回（Eric 2026-12-08 決定）。
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_SSL_REDIRECT = not DEBUG
 
 
 # Application definition
