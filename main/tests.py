@@ -128,10 +128,21 @@ class SettingsSecurityTests(TestCase):
                               env=env, capture_output=True, text=True)
 
     def test_production_without_secret_key_refuses_to_start(self):
+        # 比對 settings.py 自己的訊息，而不只是 ImproperlyConfigured：Django 在 SECRET_KEY
+        # 為空字串時也會丟 ImproperlyConfigured（但要等到第一次讀它），只比對類別會讓
+        # 「拿掉 settings.py 的 raise」這種退化仍然過關。
         r = self.run_probe()
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn('ImproperlyConfigured', r.stderr)
-        self.assertIn('SECRET_KEY', r.stderr)
+        self.assertIn('正式環境（DEBUG=False）必須設定環境變數 SECRET_KEY', r.stderr)
+
+    def test_manage_check_fails_without_secret_key(self):
+        """manage.py check 不讀 SECRET_KEY；只有 settings.py 在載入時就拒絕，check 才會失敗。"""
+        env = {k: v for k, v in os.environ.items() if k not in ('DEBUG', 'SECRET_KEY')}
+        env['PYTHONDONTWRITEBYTECODE'] = '1'
+        r = subprocess.run([sys.executable, 'manage.py', 'check'], cwd=BASE_DIR,
+                           env=env, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('正式環境（DEBUG=False）必須設定環境變數 SECRET_KEY', r.stderr)
 
     def test_production_with_secret_key_enables_https_settings(self):
         r = self.run_probe(SECRET_KEY='unit-test-secret-key')
