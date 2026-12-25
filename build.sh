@@ -38,5 +38,6 @@ if [ -n "${DJANGO_SUPERUSER_USERNAME:-}" ] && [ -n "${DJANGO_SUPERUSER_PASSWORD:
         python manage.py createsuperuser --noinput
     fi
 else
-    echo "未設定 DJANGO_SUPERUSER_USERNAME／DJANGO_SUPERUSER_PASSWORD，略過建立管理員帳號。"
+    echo "WARNING: 未設定 DJANGO_SUPERUSER_USERNAME／DJANGO_SUPERUSER_PASSWORD，略過建立管理員帳號。" >&2
+    echo "WARNING: 全站都要登入，資料庫裡若還沒有帳號，就沒有人進得去。" >&2
 fi
