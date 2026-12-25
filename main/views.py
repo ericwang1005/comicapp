@@ -1,14 +1,26 @@
 from urllib.parse import urljoin, urlsplit
 
 from django.contrib.auth import views as auth_views
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 import crawl.crawler as crawling
+from main.forms import FavoriteForm, ProgressForm
 from main.models import Comic
 # Create your views here.
 
 
+def favorite_progress(user):
+    """{網址: 看到哪裡}。卡片的 progress 是 None 代表沒收藏，空字串是收藏了但沒填。"""
+    return dict(user.favorites.values_list('url', 'progress'))
+
+
 def index(request):
-    comics = Comic.objects.all()
+    comics = list(Comic.objects.all())
+    favorites = favorite_progress(request.user)
+    for comic in comics:
+        comic.progress = favorites.get(comic.comic_url)
     return render(request, 'index.html', {'comics': comics})
 
 
@@ -21,7 +33,56 @@ def books(request):
 
 
 def favorite(request):
-    return render(request, 'favorite.html')
+    favorites = list(request.user.favorites.all())
+    updates = dict(Comic.objects.filter(comic_url__in=[f.url for f in favorites])
+                   .values_list('comic_url', 'new_update'))
+    for item in favorites:
+        item.new_update = updates.get(item.url, '')
+    return render(request, 'favorite.html', {'favorites': favorites})
+
+
+def change_favorite(request):
+    """加入、取消收藏，或更新看到哪裡（op=add／remove／progress）。"""
+    if request.method != 'POST':
+        # 登入過期時按收藏，重新登入後會以 GET 回到這裡
+        return redirect('favorite')
+    op, url = request.POST.get('op'), request.POST.get('url', '')
+    is_fetch = request.headers.get('X-Requested-With') == 'fetch'
+    if '\x00' in url:
+        # PostgreSQL 查詢遇到空字元會出錯
+        return HttpResponseBadRequest('網址格式不正確')
+    if op == 'add':
+        form = FavoriteForm(request.POST)
+        if not form.is_valid():
+            return HttpResponseBadRequest('收藏失敗：漫畫資料不完整')
+        data = form.cleaned_data
+        request.user.favorites.update_or_create(url=data.pop('url'), defaults=data)
+    elif op == 'remove':
+        saved = request.user.favorites.filter(url=url)
+        # 舊分頁不知道已經填了進度，所以由這裡要求確認，不能只靠網頁判斷
+        confirmed = request.POST.get('confirm') == '1'
+        (saved if confirmed else saved.filter(progress='')).delete()
+        item = saved.first()
+        if item and not confirmed:
+            if is_fetch:
+                return HttpResponse(item.progress, status=409, content_type='text/plain; charset=utf-8')
+            return render(request, 'favorite_confirm.html', {
+                'item': item, 'next': request.POST.get('next', '')}, status=409)
+    elif op == 'progress':
+        form = ProgressForm(request.POST)
+        if not form.is_valid():
+            return HttpResponseBadRequest('儲存失敗：最多 50 個字')
+        # 用 update 而不是 save：同時被取消的收藏才不會又寫回來
+        if not request.user.favorites.filter(url=url).update(progress=form.cleaned_data['progress']):
+            raise Http404('這部已經不在收藏裡')
+    else:
+        return HttpResponseBadRequest('不支援的操作')
+    if is_fetch:
+        return HttpResponse(status=204)
+    next_url = request.POST.get('next', '')
+    if not url_has_allowed_host_and_scheme(next_url, request.get_host(), request.is_secure()):
+        next_url = reverse('favorite')
+    return HttpResponseRedirect(next_url)  # 不用 redirect()：它會把 'x' 這種值當成 view 名稱
 
 
 def search(request):
@@ -39,12 +100,14 @@ def search(request):
         elif not datas:
             message = f'找不到「{key}」相關的漫畫'
         else:
+            favorites = favorite_progress(request.user)
             for data in datas:
                 context = {}
                 context['title'] = data[0]
                 context['comic_url'] = data[1]
                 context['info'] = data[2]
                 context['img_url'] = data[-1]
+                context['progress'] = favorites.get(data[1])
                 result.append(context)
     return render(request, 'search.html', {'comic_result': result, 'message': message})
 
