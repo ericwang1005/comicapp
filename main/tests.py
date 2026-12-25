@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import requests
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
@@ -371,6 +372,126 @@ class LayoutTests(TestCase):
 
     def test_empty_index_explains_itself(self):
         self.assertContains(self.client.get('/'), '目前還沒有漫畫資料')
+
+
+# 正式的密碼雜湊刻意很慢，測試用快的就好
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class LoginTests(TestCase):
+    """登入、登出。帳號只能由管理員在後台建立，網站上沒有註冊入口。"""
+
+    client_class = ProxiedHttpsClient
+    PASSWORD = 'correct-horse-9'
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = get_user_model().objects.create_user('eric', password=cls.PASSWORD)
+
+    def login(self, **data):
+        return self.client.post('/login.html', {'username': 'eric', 'password': self.PASSWORD, **data})
+
+    def assert_logged_in(self, expected):
+        self.assertEqual('_auth_user_id' in self.client.session, expected)
+
+    def test_login_then_logout(self):
+        self.assertRedirects(self.login(), '/', fetch_redirect_response=False)
+        self.assert_logged_in(True)
+        self.assertRedirects(self.client.post('/logout/'), '/', fetch_redirect_response=False)
+        self.assert_logged_in(False)
+
+    def test_wrong_credentials_give_same_message_and_never_echo_password(self):
+        get_user_model().objects.create_user('inactive', password=self.PASSWORD, is_active=False)
+        errors = set()
+        for data in ({'password': 'wrong-pass-1'}, {'username': 'nobody', 'password': 'wrong-pass-1'},
+                     {'username': 'inactive'}):
+            with self.subTest(data=data):
+                resp = self.login(**data)
+                self.assertEqual(resp.status_code, 200)
+                self.assert_logged_in(False)
+                self.assertContains(resp, 'role="alert"')
+                self.assertNotContains(resp, data.get('password', self.PASSWORD))
+                errors.add(str(resp.context['form'].non_field_errors()))
+        # 訊息不同的話，外人就能試出哪些帳號存在
+        self.assertEqual(len(errors), 1)
+
+    def test_username_is_kept_and_escaped_after_failure(self):
+        name = '"><b>eric'
+        resp = self.login(username=name, password='wrong')
+        box = next(a for t, a in parse_tags(resp) if t == 'input' and a.get('name') == 'username')
+        self.assertEqual(box['value'], name)
+        self.assertNotContains(resp, '<b>eric')
+
+    def test_next_only_redirects_within_this_site(self):
+        for target, expected in [('/favorite.html', '/favorite.html'), ('https://evil.example/', '/'),
+                                 ('//evil.example/', '/'), ('javascript:alert(1)', '/')]:
+            with self.subTest(target=target):
+                form = parse_tags(self.client.get('/login.html', {'next': target}))
+                hidden = next(a for t, a in form if t == 'input' and a.get('name') == 'next')
+                self.assertRedirects(self.login(next=target), expected, fetch_redirect_response=False)
+                self.assertEqual(hidden['value'], target if expected == target else '')
+                self.client.logout()
+
+    def test_logout_requires_post(self):
+        """用 GET 登出的話，別的網站放一張圖片就能把人登出。"""
+        self.login()
+        self.assertEqual(self.client.get('/logout/').status_code, 405)
+        self.assert_logged_in(True)
+
+    def test_login_and_logout_require_csrf_token(self):
+        client = ProxiedHttpsClient(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        for path in ('/login.html', '/logout/'):
+            with self.subTest(path=path):
+                self.assertEqual(client.post(path).status_code, 403)
+
+    def test_blank_username_shows_message(self):
+        self.assertContains(self.login(username='   '), 'role="alert"')
+
+    def test_rendered_forms_can_be_submitted(self):
+        """其他測試直接 POST；這裡確認畫面上的表單真的送得出去。"""
+        def form_parts(path, action):
+            tags = parse_tags(self.client.get(path))
+            start = next(i for i, (t, a) in enumerate(tags)
+                         if t == 'form' and a.get('action') == action and a.get('method') == 'post')
+            end = next(i for i in range(start, len(tags)) if tags[i][0] == 'button')
+            fields = {a['name']: a.get('type') for t, a in tags[start:end] if t == 'input'}
+            return fields, tags[end][1].get('type')
+        self.assertEqual(form_parts('/login.html', None), (
+            {'csrfmiddlewaretoken': 'hidden', 'next': 'hidden', 'username': 'text', 'password': 'password'},
+            'submit'))
+        self.login()
+        self.assertEqual(form_parts('/', '/logout/'), ({'csrfmiddlewaretoken': 'hidden'}, 'submit'))
+
+    def test_username_in_nav_is_escaped(self):
+        self.client.force_login(get_user_model().objects.create_user('"><b>x'))
+        self.assertNotContains(self.client.get('/'), '<b>x')
+
+    def test_no_registration_page(self):
+        for path in ('/register/', '/signup/', '/register.html', '/accounts/signup/'):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 404)
+
+    def test_nav_shows_login_or_logout(self):
+        for path in ('/', '/books.html', '/favorite.html', '/search.html', '/reader/'):
+            with self.subTest(path=path):
+                self.client.logout()
+                self.check_nav(path)
+
+    def check_nav(self, path):
+        def nav():
+            tags = parse_tags(self.client.get(path))
+            return ([a['href'] for t, a in tags if t == 'a' and 'login' in a.get('href', '')],
+                    [a['method'] for t, a in tags if t == 'form' and a.get('action') == '/logout/'])
+        self.assertEqual(nav(), (['/login.html'], []))
+        self.login()
+        self.assertEqual(nav(), ([], ['post']))
+
+    def test_logged_in_user_skips_login_page(self):
+        self.login()
+        # next 指回登入頁自己時，不可無限轉址或回 500
+        for params in ({}, {'next': '/login.html'}):
+            with self.subTest(params=params):
+                self.assertRedirects(self.client.get('/login.html', params), '/',
+                                     fetch_redirect_response=False)
 
 
 class ComicModelTests(TestCase):
