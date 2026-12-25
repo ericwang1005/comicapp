@@ -1,50 +1,17 @@
 {% extends 'base.html' %}
-{% load static %}
 
-{% block title %}Comic{% endblock %}
-
-{% block extra_css %}
-    <link href="{% static 'fontawesome/css/all.min.css' %}" rel="stylesheet" type="text/css">
-{% endblock %}
-
-{% block search_form %}
-                <form  name="search" class="d-flex" role="search" action="{% url 'search' %}"  method="get">
-                  {% csrf_token %}
-                  <input class="form-control me-2" type="search" placeholder="Search" aria-label="Search" name="key">
-                  <button class="btn btn-outline-success" type="submit">Search</button>
-                </form>
-{% endblock %}
+{% block title %}漫畫更新 - Comic App{% endblock %}
 
 {% block content %}
+    <div class="page-head">
+        <h1>漫畫更新</h1>
+        {% if comics %}<p>共 {{ comics|length }} 部</p>{% endif %}
     </div>
-    <div class="card-container d-flex ">
-      <div class="row justify-content-md-evenly gap-3">
-        {% for comic in comics %}
-        <div class="card border rounded-3 shadow-lg col-6 col-md-3" style="width: 18rem;">
-            <img src={{comic.img_url}} class="card-img-top" alt={{comic.title}} >
-            <div class="card-body">
-              <h5 class="card-title">{{comic.title}}</h5>
-              <p class="card-text">{{comic.new_update}}</p>
-              <a href={{comic.comic_url}} class="btn btn-primary">Go Comic</a>
-              <button class="btn btn-light">
-                <i class="fa-regular fa-heart" style="color: #e6360a; right: 100px;"></i>
-              </button>
-            </div>
-          </div>
-        {% endfor %}
-      </div>
-    </div>
-    <div class="uptoTop">
-      <button
-        type="button"
-        class="btn btn-primary btn-floating btn-lg"
-        id="btn-back-to-top"
-        >
-          <i class="fas fa-arrow-up"></i>
-      </button>
-    </div>
-{% endblock %}
-
-{% block extra_js %}
-    <script src="{% static 'main.js' %}"></script>
+    {% if comics %}
+    <ul class="comic-grid">
+        {% for comic in comics %}{% include '_comic_card.html' %}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="notice">目前還沒有漫畫資料，可以先用上方的搜尋找漫畫。</p>
+    {% endif %}
 {% endblock %}
