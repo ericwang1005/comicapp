@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.test import Client, TestCase, override_settings
+from django.utils.html import escape
 
 import crawl.crawler as crawling
 from main.models import Comic
@@ -176,9 +177,11 @@ class TemplateAttributeTests(TestCase):
     def assert_card_intact(self, resp):
         tags = parse_tags(resp)
         img = next(a for t, a in tags if t == 'img')
-        self.assertEqual(img, {'src': self.IMG, 'class': 'card-img-top', 'alt': self.TITLE})
-        link = next(a for t, a in tags if t == 'a' and 'btn' in a.get('class', ''))
-        self.assertEqual(link, {'href': self.URL, 'class': 'btn btn-primary'})
+        self.assertEqual(img, {'src': self.IMG, 'alt': '', 'width': '180',
+                               'height': '240', 'loading': 'lazy'})
+        link = next(a for t, a in tags if t == 'a' and a.get('class') == 'comic-link')
+        self.assertEqual(link, {'href': self.URL, 'class': 'comic-link'})
+        self.assertContains(resp, escape(self.TITLE))
 
     def test_index_card(self):
         Comic.objects.create(title=self.TITLE, new_update='第1話',
@@ -189,6 +192,23 @@ class TemplateAttributeTests(TestCase):
         with patch('crawl.crawler.search_comic',
                    return_value=[[self.TITLE, self.URL, '簡介', self.IMG]]):
             self.assert_card_intact(self.client.get('/search.html', {'key': 'x'}))
+
+
+class CardTextTests(TestCase):
+    """卡片上爬來的話數與簡介要顯示，而且要跳脫。"""
+
+    client_class = ProxiedHttpsClient
+
+    def test_new_update_is_shown_escaped(self):
+        Comic.objects.create(title='t', new_update='<i>第1話</i>',
+                             comic_url='https://example.com/1', img_url='https://example.com/1.jpg')
+        self.assertContains(self.client.get('/'), '&lt;i&gt;第1話&lt;/i&gt;')
+
+    @patch('crawl.crawler.search_comic',
+           return_value=[['t', 'https://example.com/1', '<i>簡介</i>', 'https://example.com/1.jpg']])
+    def test_info_is_shown_escaped(self, mock_search):
+        self.assertContains(self.client.get('/search.html', {'key': 'x'}),
+                            '&lt;i&gt;簡介&lt;/i&gt;')
 
 
 class NavSearchFormTests(TestCase):
@@ -206,6 +226,34 @@ class NavSearchFormTests(TestCase):
                 self.assertEqual(forms[0].get('action'), '/search.html')
                 self.assertEqual(forms[0].get('method'), 'get')
                 self.assertEqual([a.get('name') for t, a in tags if t == 'input'], ['key'])
+
+
+class LayoutTests(TestCase):
+    client_class = ProxiedHttpsClient
+
+    def test_login_form_posts_so_password_stays_out_of_url(self):
+        tags = parse_tags(self.client.get('/login.html'))
+        form = next(a for t, a in tags if t == 'form' and a.get('class') == 'login-form')
+        self.assertEqual(form.get('method'), 'post')
+        self.assertIn('csrfmiddlewaretoken', [a.get('name') for t, a in tags if t == 'input'])
+
+    @patch('crawl.crawler.search_comic', return_value=[])
+    def test_search_box_keeps_key_intact(self, mock_search):
+        key = 'a" onfocus="alert(1)'
+        tags = parse_tags(self.client.get('/search.html', {'key': key}))
+        box = next(a for t, a in tags if t == 'input')
+        self.assertEqual(box.get('value'), key)
+        self.assertNotIn('onfocus', box)
+
+    def test_nav_marks_current_page(self):
+        for path in ['/', '/books.html', '/favorite.html', '/login.html']:
+            with self.subTest(path=path):
+                tags = parse_tags(self.client.get(path))
+                current = [a['href'] for t, a in tags if 'aria-current' in a]
+                self.assertEqual(current, [path])
+
+    def test_empty_index_explains_itself(self):
+        self.assertContains(self.client.get('/'), '目前還沒有漫畫資料')
 
 
 class ComicModelTests(TestCase):
