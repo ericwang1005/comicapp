@@ -1,11 +1,13 @@
 import os
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
 from django.test import Client, TestCase, override_settings
 
+import crawl.crawler as crawling
 from main.models import Comic
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -58,6 +60,152 @@ class ViewSmokeTests(TestCase):
         """P1 回歸測試：非 GET 請求不應觸發 UnboundLocalError。"""
         resp = self.client.post('/search.html')
         self.assertEqual(resp.status_code, 200)
+
+
+class SearchViewTests(TestCase):
+    """搜尋頁的四種情況都要有明確結果，不可 500。爬蟲一律 mock，不開 Chrome。"""
+
+    client_class = ProxiedHttpsClient
+
+    FAILED = '搜尋暫時無法使用'
+    NO_KEY = '請輸入要搜尋的漫畫名稱'
+    NO_RESULT = '找不到'
+
+    @patch('crawl.crawler.search_comic', return_value=None)
+    def test_crawler_failure_shows_message(self, mock_search):
+        resp = self.client.get('/search.html', {'key': '海賊王'})
+        self.assertContains(resp, self.FAILED)
+        self.assertNotContains(resp, self.NO_RESULT)
+
+    @patch('crawl.crawler.search_comic')
+    def test_blank_key_shows_message_without_crawling(self, mock_search):
+        for params in [{}, {'key': ''}, {'key': '  \u3000 '}]:
+            with self.subTest(params=params):
+                resp = self.client.get('/search.html', params)
+                self.assertContains(resp, self.NO_KEY)
+        mock_search.assert_not_called()
+
+    @patch('crawl.crawler.search_comic', return_value=[])
+    def test_no_result_shows_escaped_key(self, mock_search):
+        resp = self.client.get('/search.html', {'key': '<b>x</b>'})
+        self.assertContains(resp, self.NO_RESULT)
+        self.assertContains(resp, '&lt;b&gt;x&lt;/b&gt;')
+        self.assertNotContains(resp, '<b>x</b>')
+
+    @patch('crawl.crawler.search_comic',
+           return_value=[['海賊王', 'https://example.com/op', '簡介', 'https://example.com/op.jpg']])
+    def test_results_are_shown_and_key_is_stripped(self, mock_search):
+        resp = self.client.get('/search.html', {'key': ' 海賊王 '})
+        mock_search.assert_called_once_with(keys='海賊王')
+        self.assertContains(resp, '簡介')
+        for message in (self.FAILED, self.NO_KEY, self.NO_RESULT):
+            self.assertNotContains(resp, message)
+
+
+class SearchCrawlerFailureTests(TestCase):
+    """search_comic 失敗時回傳 None，不可把例外丟給 view。"""
+
+    @patch('crawl.crawler.get_chrome', return_value=None)
+    def test_chrome_start_failure_returns_none(self, mock_chrome):
+        self.assertIsNone(crawling.search_comic('x'))
+
+    @patch('crawl.crawler.get_chrome')
+    def test_page_error_returns_none_and_quits_chrome(self, mock_chrome):
+        mock_chrome.return_value.find_element.side_effect = RuntimeError('版面改了')
+        self.assertIsNone(crawling.search_comic('x'))
+        mock_chrome.return_value.quit.assert_called_once_with()
+
+
+class ChromeCleanupTests(TestCase):
+    """開了 Chrome 之後不論在哪一步失敗都要 quit，否則會殘留行程吃光記憶體。"""
+
+    @patch('crawl.crawler.webdriver.Chrome')
+    def test_get_chrome_quits_when_page_load_fails(self, mock_chrome):
+        mock_chrome.return_value.get.side_effect = RuntimeError('連不上')
+        self.assertIsNone(crawling.get_chrome('https://example.com', hide=True))
+        mock_chrome.return_value.quit.assert_called_once_with()
+
+    @patch('crawl.crawler.webdriver.Chrome')
+    def test_get_chrome_keeps_chrome_open_on_success(self, mock_chrome):
+        self.assertIs(crawling.get_chrome('https://example.com'), mock_chrome.return_value)
+        mock_chrome.return_value.quit.assert_not_called()
+
+    @patch('crawl.crawler.get_chrome')
+    def test_quick_pick_quits_and_still_raises_when_click_fails(self, mock_chrome):
+        """例外要照樣往外丟，build.sh 靠 fetch_comics 失敗來印警告。"""
+        mock_chrome.return_value.find_element.side_effect = RuntimeError('版面改了')
+        with self.assertRaisesMessage(RuntimeError, '版面改了'):
+            crawling.quick_pick_comic('https://example.com')
+        mock_chrome.return_value.quit.assert_called_once_with()
+
+    @patch('crawl.crawler.scroll_window')
+    @patch('crawl.crawler.get_chrome')
+    def test_quick_pick_returns_data_and_quits(self, mock_chrome, mock_scroll):
+        mock_chrome.return_value.page_source = (
+            '<ul class="manga-list-2"><li><a href="/m1/"><img src="i.jpg"></a>'
+            '<p>海賊王</p><p class="manga-list-2-tip">第1話</p></li></ul>')
+        self.assertEqual(crawling.quick_pick_comic('https://example.com'),
+                         [['海賊王', '第1話', 'https://www.manhuaren.com/m1/', 'i.jpg']])
+        mock_chrome.return_value.quit.assert_called_once_with()
+
+
+class TagCollector(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags = []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, dict(attrs)))
+
+
+def parse_tags(resp):
+    parser = TagCollector()
+    parser.feed(resp.content.decode())
+    return parser.tags
+
+
+class TemplateAttributeTests(TestCase):
+    """爬來的資料放進 HTML 屬性時要有引號：含空白的值不可被截斷或變成新屬性。"""
+
+    client_class = ProxiedHttpsClient
+
+    TITLE = 'One Piece onerror=alert(1) "x"'
+    URL = 'https://example.com/c?a=1 onclick=alert(2)'
+    IMG = 'https://example.com/i.jpg onload=alert(3)'
+
+    def assert_card_intact(self, resp):
+        tags = parse_tags(resp)
+        img = next(a for t, a in tags if t == 'img')
+        self.assertEqual(img, {'src': self.IMG, 'class': 'card-img-top', 'alt': self.TITLE})
+        link = next(a for t, a in tags if t == 'a' and 'btn' in a.get('class', ''))
+        self.assertEqual(link, {'href': self.URL, 'class': 'btn btn-primary'})
+
+    def test_index_card(self):
+        Comic.objects.create(title=self.TITLE, new_update='第1話',
+                             comic_url=self.URL, img_url=self.IMG)
+        self.assert_card_intact(self.client.get('/'))
+
+    def test_search_card(self):
+        with patch('crawl.crawler.search_comic',
+                   return_value=[[self.TITLE, self.URL, '簡介', self.IMG]]):
+            self.assert_card_intact(self.client.get('/search.html', {'key': 'x'}))
+
+
+class NavSearchFormTests(TestCase):
+    """每個有導覽列的頁面，搜尋框都要能送到搜尋頁，且不把 CSRF token 帶進網址。"""
+
+    client_class = ProxiedHttpsClient
+
+    def test_search_form_works_on_every_page(self):
+        for path in ['/', '/home.html', '/books.html', '/favorite.html', '/search.html']:
+            with self.subTest(path=path):
+                resp = self.client.get(path)
+                tags = parse_tags(resp)
+                forms = [a for t, a in tags if t == 'form']
+                self.assertEqual(len(forms), 1)
+                self.assertEqual(forms[0].get('action'), '/search.html')
+                self.assertEqual(forms[0].get('method'), 'get')
+                self.assertEqual([a.get('name') for t, a in tags if t == 'input'], ['key'])
 
 
 class ComicModelTests(TestCase):

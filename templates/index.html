@@ -7,25 +7,17 @@
     <link href="{% static 'fontawesome/css/all.min.css' %}" rel="stylesheet" type="text/css">
 {% endblock %}
 
-{% block search_form %}
-                <form  name="search" class="d-flex" role="search" action="{% url 'search' %}"  method="get">
-                  {% csrf_token %}
-                  <input class="form-control me-2" type="search" placeholder="Search" aria-label="Search" name="key">
-                  <button class="btn btn-outline-success" type="submit">Search</button>
-                </form>
-{% endblock %}
-
 {% block content %}
     </div>
     <div class="card-container d-flex ">
       <div class="row justify-content-md-evenly gap-3">
         {% for comic in comics %}
         <div class="card border rounded-3 shadow-lg col-6 col-md-3" style="width: 18rem;">
-            <img src={{comic.img_url}} class="card-img-top" alt={{comic.title}} >
+            <img src="{{comic.img_url}}" class="card-img-top" alt="{{comic.title}}">
             <div class="card-body">
               <h5 class="card-title">{{comic.title}}</h5>
               <p class="card-text">{{comic.new_update}}</p>
-              <a href={{comic.comic_url}} class="btn btn-primary">Go Comic</a>
+              <a href="{{comic.comic_url}}" class="btn btn-primary">Go Comic</a>
               <button class="btn btn-light">
                 <i class="fa-regular fa-heart" style="color: #e6360a; right: 100px;"></i>
               </button>
