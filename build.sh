@@ -27,6 +27,14 @@ if ! "${FETCH_CMD[@]}"; then
     echo "WARNING: fetch_comics 失敗（外部網站連不上或改版），首頁暫時沒有漫畫資料；部署繼續。" >&2
 fi
 
+FETCH_CMD=(python manage.py fetch_videos)
+if command -v timeout >/dev/null 2>&1; then
+    FETCH_CMD=(timeout 300 "${FETCH_CMD[@]}")
+fi
+if ! "${FETCH_CMD[@]}"; then
+    echo "WARNING: fetch_videos 失敗，影片只顯示內建的集數；部署繼續。" >&2
+fi
+
 # 管理員帳號：只有在 Render 環境變數同時設了 DJANGO_SUPERUSER_USERNAME 與
 # DJANGO_SUPERUSER_PASSWORD 時才建立（DJANGO_SUPERUSER_EMAIL 可不設）。
 # 帳號已存在就略過；建立失敗代表設定有誤，讓 build 失敗以便察覺。

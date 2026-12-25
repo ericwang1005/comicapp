@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+
+{% block title %}影片 - Comic App{% endblock %}
+
+{% block content %}
+    {% include '_tabs.html' %}
+    <div class="page-head">
+        <h1>影片</h1>
+        <p>共 {{ videos|length }} 部</p>
+    </div>
+    <ul class="comic-grid video-grid">
+        {% for comic in videos %}{% include '_comic_card.html' %}{% endfor %}
+    </ul>
+{% endblock %}

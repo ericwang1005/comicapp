@@ -3,6 +3,7 @@
 {% block title %}漫畫更新 - Comic App{% endblock %}
 
 {% block content %}
+    {% include '_tabs.html' %}
     <div class="page-head">
         <h1>漫畫更新</h1>
         {% if comics %}<p>共 {{ comics|length }} 部</p>{% endif %}
