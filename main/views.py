@@ -1,3 +1,4 @@
+from django.contrib.auth import views as auth_views
 from django.shortcuts import render
 import crawl.crawler as crawling
 from main.models import Comic
@@ -46,5 +47,11 @@ def search(request):
     return render(request, 'search.html', {'comic_result': result, 'message': message})
 
 
-def login(request):
-    return render(request, 'login.html')
+class LoginView(auth_views.LoginView):
+    template_name = 'login.html'
+    redirect_authenticated_user = True
+
+    def get_redirect_url(self):
+        # next 指回登入頁自己會變成無限轉址，當作沒有指定，改回首頁
+        url = super().get_redirect_url()
+        return '' if url == self.request.path else url

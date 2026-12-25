@@ -166,6 +166,12 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 
+# 不開放註冊：帳號由管理員在 /admin/ 建立
+LOGIN_URL = 'login'
+LOGIN_REDIRECT_URL = '/'
+LOGOUT_REDIRECT_URL = '/'
+
+
 # Internationalization
 # https://docs.djangoproject.com/en/3.2/topics/i18n/
 
