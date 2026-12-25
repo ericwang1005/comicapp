@@ -17,7 +17,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.sessions.models import Session
 from django.core.cache import cache
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import Client, TestCase, TransactionTestCase, override_settings
@@ -258,6 +258,22 @@ class FetchComicsTests(TestCase):
                 with self.assertRaises(error):
                     self.run_command()
                 self.assertEqual(Comic.objects.count(), 0)
+
+    def test_empty_list_makes_command_fail(self, mock_get, mock_sleep):
+        """清單全空代表來源網站有問題；當成成功的話，每日更新壞了也不會有人發現。"""
+        mock_get.side_effect = [self.page()] * crawling.LIST_PAGES
+        with self.assertRaises(CommandError):
+            self.run_command()
+
+    def test_write_error_leaves_nothing_half_written(self, mock_get, mock_sleep):
+        rows = [[f'漫畫{i}', '第1話', f'https://www.manhuaren.com/m{i}/', 'https://example.com/a.jpg'] for i in (1, 2)]
+        save = Comic.objects.update_or_create
+        with patch('crawl.crawler.quick_pick_comic', return_value=rows), \
+                patch.object(Comic.objects, 'update_or_create', side_effect=lambda **kw: (
+                    save(**kw) if kw['defaults']['title'] == '漫畫1' else 1 / 0)):
+            with self.assertRaises(ZeroDivisionError):
+                self.run_command()
+        self.assertEqual(Comic.objects.count(), 0)
 
 
 class NormalizeComicUrlMigrationTests(TransactionTestCase):
@@ -845,6 +861,29 @@ class DatabaseSettingsTests(TestCase):
             cwd=BASE_DIR, env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn('db.example.com', r.stdout)
+
+    def test_extra_pasted_text_is_rejected_without_leaking_password(self):
+        """多貼的內容會併進參數或資料庫名稱，連線出錯時連同密碼印進 log（GitHub 的紀錄是公開的）。"""
+        password = 'npg_s3cretpw9ZxQ'
+        base = f'postgresql://eric:{password}@db.example.com/comic'
+        full = base + '?sslmode=require&channel_binding=require'
+        cases = [url + sep + extra
+                 for url in (base, base + '?sslmode=require', full)
+                 for sep in ('', '\n', '&')
+                 for extra in (password, f'postgresql://eric:{password}', full)]
+        cases += [f'{base}?{password}=1', f'{base}?sslmode=require&options={password}',
+                  f'{base}?connect_timeout={password}', f'{full}#{password}']
+        for url in cases:
+            with self.subTest(url=url):
+                r = self.run_probe(DATABASE_URL=url)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('DATABASE_URL 格式不正確', r.stderr)
+                self.assertNotIn('s3cretpw', r.stdout + r.stderr)
+
+    def test_simple_local_url_is_accepted(self):
+        """本機常見的帳號、密碼、資料庫同名，不可誤擋。"""
+        r = self.run_probe(DATABASE_URL='postgresql://postgres:postgres@localhost:5432/postgres')
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_malformed_url_refuses_to_start_without_leaking_password(self):
         """填錯時要直接失敗，不可默默退回 SQLite；錯誤訊息也不可印出密碼。"""
