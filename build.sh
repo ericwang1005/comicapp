@@ -11,8 +11,7 @@ python manage.py collectstatic --noinput
 
 python manage.py migrate --noinput
 
-# fetch_comics 依賴外部網站，而且爬蟲用 selenium 開 Chrome；
-# Render 的 build 環境不保證有可用的 Chrome，外部網站也可能連不上。
+# fetch_comics 依賴外部網站，可能連不上或改版。
 # 首頁在沒有資料時仍可正常顯示（只是清單是空的），所以失敗時只印警告、不讓部署失敗。
 # 有 timeout 指令就限制最多 300 秒，避免卡住整個 build。
 FETCH_CMD=(python manage.py fetch_comics)
@@ -20,7 +19,7 @@ if command -v timeout >/dev/null 2>&1; then
     FETCH_CMD=(timeout 300 "${FETCH_CMD[@]}")
 fi
 if ! "${FETCH_CMD[@]}"; then
-    echo "WARNING: fetch_comics 失敗（外部網站或 Chrome 不可用），首頁暫時沒有漫畫資料；部署繼續。" >&2
+    echo "WARNING: fetch_comics 失敗（外部網站連不上或改版），首頁暫時沒有漫畫資料；部署繼續。" >&2
 fi
 
 # 管理員帳號：只有在 Render 環境變數同時設了 DJANGO_SUPERUSER_USERNAME 與
