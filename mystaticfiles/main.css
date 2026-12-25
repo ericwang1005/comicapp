@@ -165,6 +165,49 @@ main:focus{ outline: none; }
 .comic-link:hover .comic-cover, .comic-link:focus-visible .comic-cover{ border-color: var(--red); }
 .comic-link:hover .comic-title{ text-decoration: underline; text-underline-offset: .2em; }
 
+.visually-hidden{
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.comic{ position: relative; display: flex; flex-direction: column; }
+.favorite-form{ margin-top: auto; padding-top: .5rem; }
+.favorite-form button, .progress-form button, .confirm-form button{
+    min-height: 2.75rem;
+    padding: .25rem .75rem;
+    border: 2px solid var(--ink);
+    background: none;
+    color: var(--ink);
+    font-size: .875rem;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.favorite-form button{ width: 100%; }
+.favorite-form:has([name="op"][value="remove"]) button{ background: var(--ink); color: var(--paper); }
+.favorite-form button:hover, .progress-form button:hover{ border-color: var(--red); }
+.progress-form{ margin-top: .5rem; font-size: .875rem; }
+.progress-form div{ display: flex; }
+.progress-form input{
+    flex: 1;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: .25rem .5rem;
+    border: 2px solid var(--ink);
+    border-right: 0;
+    border-radius: 0;
+    background: var(--panel);
+    color: var(--ink);
+    font-size: 1rem;
+}
+.progress-form input:focus-visible{ position: relative; z-index: 1; }
+.confirm-text{ overflow-wrap: anywhere; }
+.confirm-form{ display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-block: 1.25rem 5rem; }
+.progress-status{ min-height: 1.6em; color: var(--ink-soft); }
+
 .notice{ max-width: 40rem; margin-bottom: 5rem; }
 .notice a{ margin-left: .5rem; font-weight: 700; }
 
