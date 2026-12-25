@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+
+{% block title %}閱讀器試用 - Comic App{% endblock %}
+
+{% block content %}
+    <div class="page-head">
+        <h1>閱讀器試用</h1>
+    </div>
+    <div class="notice">
+        <p>用示範頁面試試捲動與翻頁，會記住你看到哪一頁。</p>
+        <ul>
+            {% for chapter in chapters %}<li><a href="{{ chapter.url }}">{{ chapter.title }}</a>（{{ chapter.page_count }} 頁）</li>
+            {% endfor %}
+        </ul>
+    </div>
+{% endblock %}

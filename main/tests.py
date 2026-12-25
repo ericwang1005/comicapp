@@ -1,11 +1,18 @@
 import os
 import subprocess
 import sys
+import time
 from html.parser import HTMLParser
+from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from django.test import Client, TestCase, override_settings
+import requests
+from django.core.cache import cache
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils.html import escape
 
 import crawl.crawler as crawling
@@ -29,7 +36,7 @@ class ViewSmokeTests(TestCase):
     client_class = ProxiedHttpsClient
 
     def test_index_empty_db_returns_200(self):
-        """DB 為空時首頁仍正常渲染（不再依賴即時爬蟲開 Chrome）。"""
+        """DB 為空時首頁仍正常渲染（不依賴即時爬蟲）。"""
         resp = self.client.get('/')
         self.assertEqual(resp.status_code, 200)
 
@@ -64,7 +71,7 @@ class ViewSmokeTests(TestCase):
 
 
 class SearchViewTests(TestCase):
-    """搜尋頁的四種情況都要有明確結果，不可 500。爬蟲一律 mock，不開 Chrome。"""
+    """搜尋頁的四種情況都要有明確結果，不可 500。爬蟲一律 mock，不連網。"""
 
     client_class = ProxiedHttpsClient
 
@@ -103,51 +110,158 @@ class SearchViewTests(TestCase):
             self.assertNotContains(resp, message)
 
 
-class SearchCrawlerFailureTests(TestCase):
-    """search_comic 失敗時回傳 None，不可把例外丟給 view。"""
-
-    @patch('crawl.crawler.get_chrome', return_value=None)
-    def test_chrome_start_failure_returns_none(self, mock_chrome):
-        self.assertIsNone(crawling.search_comic('x'))
-
-    @patch('crawl.crawler.get_chrome')
-    def test_page_error_returns_none_and_quits_chrome(self, mock_chrome):
-        mock_chrome.return_value.find_element.side_effect = RuntimeError('版面改了')
-        self.assertIsNone(crawling.search_comic('x'))
-        mock_chrome.return_value.quit.assert_called_once_with()
+def fake_response(html):
+    resp = Mock()
+    resp.text = html
+    return resp
 
 
-class ChromeCleanupTests(TestCase):
-    """開了 Chrome 之後不論在哪一步失敗都要 quit，否則會殘留行程吃光記憶體。"""
+def search_item(n, title='海賊王'):
+    return (f'<li><div><a href="/manhua-{n}/" title="{title}"><img src="https://example.com/{n}.jpg"></a></div>'
+            f'<p class="book-list-info-desc"> 簡介{n} </p></li>')
 
-    @patch('crawl.crawler.webdriver.Chrome')
-    def test_get_chrome_quits_when_page_load_fails(self, mock_chrome):
-        mock_chrome.return_value.get.side_effect = RuntimeError('連不上')
-        self.assertIsNone(crawling.get_chrome('https://example.com', hide=True))
-        mock_chrome.return_value.quit.assert_called_once_with()
 
-    @patch('crawl.crawler.webdriver.Chrome')
-    def test_get_chrome_keeps_chrome_open_on_success(self, mock_chrome):
-        self.assertIs(crawling.get_chrome('https://example.com'), mock_chrome.return_value)
-        mock_chrome.return_value.quit.assert_not_called()
+def list_item(slug, title='海賊王'):
+    """第一個連結是封面；來源網站第一頁的網址會多帶 ?from=。"""
+    return (f'<li><a href="/{slug}/?from=%2fmanhua-list%2f"><img src="https://example.com/{slug}.jpg"></a>'
+            f'<p class="manga-list-2-title"><a href="/{slug}/">{title}</a></p>'
+            f'<p class="manga-list-2-tip"><a href="/m1/">最新 第1話</a></p></li>')
 
-    @patch('crawl.crawler.get_chrome')
-    def test_quick_pick_quits_and_still_raises_when_click_fails(self, mock_chrome):
-        """例外要照樣往外丟，build.sh 靠 fetch_comics 失敗來印警告。"""
-        mock_chrome.return_value.find_element.side_effect = RuntimeError('版面改了')
-        with self.assertRaisesMessage(RuntimeError, '版面改了'):
-            crawling.quick_pick_comic('https://example.com')
-        mock_chrome.return_value.quit.assert_called_once_with()
 
-    @patch('crawl.crawler.scroll_window')
-    @patch('crawl.crawler.get_chrome')
-    def test_quick_pick_returns_data_and_quits(self, mock_chrome, mock_scroll):
-        mock_chrome.return_value.page_source = (
-            '<ul class="manga-list-2"><li><a href="/m1/"><img src="i.jpg"></a>'
-            '<p>海賊王</p><p class="manga-list-2-tip">第1話</p></li></ul>')
-        self.assertEqual(crawling.quick_pick_comic('https://example.com'),
-                         [['海賊王', '第1話', 'https://www.manhuaren.com/m1/', 'i.jpg']])
-        mock_chrome.return_value.quit.assert_called_once_with()
+@patch('crawl.crawler.requests.get')
+class SearchCrawlerTests(TestCase):
+    """search_comic：成功回清單、失敗回 None。HTTP 一律 mock，不連網。"""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def page(self, *items):
+        return fake_response(f'<ul class="book-list">{"".join(items)}</ul>')
+
+    def test_parses_results(self, mock_get):
+        mock_get.return_value = self.page(search_item(1))
+        self.assertEqual(crawling.search_comic('海賊王'), [
+            ['海賊王', 'https://www.manhuaren.com/manhua-1/', '簡介1', 'https://example.com/1.jpg']])
+        self.assertEqual(mock_get.call_args.kwargs['params']['title'], '海賊王')
+        self.assertTrue(mock_get.call_args.kwargs['timeout'])
+
+    def test_empty_list_is_no_result(self, mock_get):
+        mock_get.return_value = self.page()
+        self.assertEqual(crawling.search_comic('x'), [])
+
+    def test_failures_return_none(self, mock_get):
+        bad_status = Mock()
+        bad_status.raise_for_status.side_effect = requests.HTTPError('503')
+        cases = {
+            '連線失敗': {'side_effect': requests.ConnectionError('連不上')},
+            'HTTP 錯誤': {'return_value': bad_status},
+            '版面改了': {'return_value': fake_response('<p>改版</p>')},
+            '每一筆都解析失敗': {'return_value': self.page('<li>壞資料</li>')},
+        }
+        for name, behaviour in cases.items():
+            with self.subTest(name), self.assertLogs('crawl.crawler', 'WARNING'):
+                mock_get.reset_mock(return_value=True, side_effect=True)
+                mock_get.configure_mock(**behaviour)
+                self.assertIsNone(crawling.search_comic('x'))
+
+    def test_one_bad_item_does_not_drop_the_rest(self, mock_get):
+        bad_url = search_item(1).replace('/manhua-1/', 'http://[broken')
+        mock_get.return_value = self.page('<li>壞資料</li>', bad_url, search_item(2))
+        with self.assertLogs('crawl.crawler', 'WARNING'):
+            self.assertEqual(len(crawling.search_comic('x')), 1)
+
+    def test_same_key_is_cached_but_other_keys_are_not(self, mock_get):
+        mock_get.return_value = self.page(search_item(1))
+        first = crawling.search_comic('海賊王 1')
+        self.assertEqual(crawling.search_comic('海賊王 1'), first)
+        self.assertEqual(mock_get.call_count, 1)
+        crawling.search_comic('火影')
+        self.assertEqual(mock_get.call_count, 2)
+
+    def test_cache_expires_after_ten_minutes(self, mock_get):
+        mock_get.return_value = self.page(search_item(1))
+        start = time.time()
+        for seconds, expected_requests in [(0, 1), (599, 1), (601, 2)]:
+            with patch('time.time', return_value=start + seconds):
+                crawling.search_comic('x')
+            self.assertEqual(mock_get.call_count, expected_requests, f'{seconds} 秒')
+
+    def test_failure_is_not_cached(self, mock_get):
+        mock_get.side_effect = requests.ConnectionError('連不上')
+        with self.assertLogs('crawl.crawler', 'WARNING'):
+            self.assertIsNone(crawling.search_comic('x'))
+        mock_get.side_effect = None
+        mock_get.return_value = self.page(search_item(1))
+        self.assertEqual(len(crawling.search_comic('x')), 1)
+
+
+@patch('crawl.crawler.time.sleep')
+@patch('crawl.crawler.requests.get')
+class FetchComicsTests(TestCase):
+    """fetch_comics：逐頁抓清單寫進資料庫。"""
+
+    def page(self, *items):
+        return fake_response(f'<ul class="manga-list-2">{"".join(items)}</ul>')
+
+    def run_command(self):
+        out = StringIO()
+        call_command('fetch_comics', stdout=out)
+        return out.getvalue()
+
+    def test_saves_all_pages_with_clean_unique_urls(self, mock_get, mock_sleep):
+        # 每頁都重複出現 manhua-same：抓取途中清單順序變動時會發生
+        mock_get.side_effect = [self.page(list_item(f'manhua-{n}'), list_item('manhua-same'))
+                                for n in range(crawling.LIST_PAGES)]
+        self.run_command()
+        self.assertEqual(Comic.objects.count(), crawling.LIST_PAGES + 1)
+        self.assertFalse(Comic.objects.filter(comic_url__contains='?').exists())
+        comic = Comic.objects.get(comic_url='https://www.manhuaren.com/manhua-0/')
+        self.assertEqual((comic.title, comic.new_update, comic.img_url),
+                         ('海賊王', '最新 第1話', 'https://example.com/manhua-0.jpg'))
+        urls = [c.args[0] for c in mock_get.call_args_list]
+        self.assertEqual(len(set(urls)), crawling.LIST_PAGES)
+
+    def test_second_run_updates_instead_of_duplicating(self, mock_get, mock_sleep):
+        for title in ('舊名', '新名'):
+            mock_get.side_effect = [self.page(list_item('manhua-1', title))] * crawling.LIST_PAGES
+            self.run_command()
+        self.assertEqual(Comic.objects.get().title, '新名')
+
+    def test_any_page_failure_makes_command_fail(self, mock_get, mock_sleep):
+        """例外要往外丟，build.sh 靠指令失敗來印警告；資料庫不可只寫一半。"""
+        for name, second_page, error in [
+            ('連線失敗', requests.ConnectionError('連不上'), requests.ConnectionError),
+            ('版面改了', fake_response('<p>改版</p>'), ValueError),
+        ]:
+            with self.subTest(name):
+                mock_get.side_effect = [self.page(list_item('manhua-1')), second_page] + \
+                    [self.page(list_item('manhua-3'))] * crawling.LIST_PAGES
+                with self.assertRaises(error):
+                    self.run_command()
+                self.assertEqual(Comic.objects.count(), 0)
+
+
+class NormalizeComicUrlMigrationTests(TransactionTestCase):
+    """0002：去掉網址的 ?from=，已有乾淨網址的那筆就合併。"""
+
+    def migrate(self, name):
+        executor = MigrationExecutor(connection)
+        executor.migrate([('main', name)])
+        return executor.loader.project_state([('main', name)]).apps.get_model('main', 'Comic')
+
+    def test_urls_are_cleaned_and_merged(self):
+        self.addCleanup(call_command, 'migrate', verbosity=0)
+        OldComic = self.migrate('0001_initial')
+        base = 'https://www.manhuaren.com/'
+        for title, url in [('a', 'manhua-a/?from=%2fmanhua-list%2f'), ('b', 'manhua-b/'),
+                           ('b舊', 'manhua-b/?from=%2fmanhua-list%2f'), ('c', 'manhua-c/')]:
+            OldComic.objects.create(title=title, comic_url=base + url)
+        fetched_at = OldComic.objects.get(title='a').fetched_at
+        NewComic = self.migrate('0002_normalize_comic_url')
+        self.assertEqual(sorted(NewComic.objects.values_list('title', 'comic_url')),
+                         [(t, f'{base}manhua-{t}/') for t in 'abc'])
+        self.assertEqual(NewComic.objects.get(title='a').fetched_at, fetched_at)
 
 
 class TagCollector(HTMLParser):

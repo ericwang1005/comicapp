@@ -1,8 +1,6 @@
 from django.shortcuts import render
-from django.http import HttpResponse
 import crawl.crawler as crawling
 from main.models import Comic
-import time
 # Create your views here.
 
 
@@ -28,7 +26,7 @@ def search(request):
     message = ''
     key = request.GET.get('key', '').strip()
     if not key:
-        # 沒有關鍵字就不要開 Chrome
+        # 沒有關鍵字就不要去爬來源網站
         message = '請輸入要搜尋的漫畫名稱'
     else:
         datas = crawling.search_comic(keys=key)
@@ -50,10 +48,3 @@ def search(request):
 
 def login(request):
     return render(request, 'login.html')
-
-
-def scroll_window(chrome, start=0, end=10000, step=500, delay_time=0.5):
-    while start <= end:
-        chrome.execute_script(f'window.scrollTo({start},{start+step})')
-        start += step
-        time.sleep(delay_time)

@@ -7,10 +7,8 @@ from main.models import Comic
 class Command(BaseCommand):
     help = '爬取首頁推薦漫畫並更新資料庫，供 index 頁讀取（取代每次請求即時爬蟲）'
 
-    URL = 'https://www.manhuaren.com/search/'
-
     def handle(self, *args, **options):
-        datas = crawling.quick_pick_comic(self.URL)
+        datas = crawling.quick_pick_comic()
         if not datas:
             self.stdout.write(self.style.WARNING('沒有爬到任何漫畫，資料庫未更新'))
             return
