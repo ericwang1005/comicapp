@@ -1,0 +1,37 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }} - Comic App</title>
+    <link rel="stylesheet" href="{% static 'main.css' %}">
+    <link rel="stylesheet" href="{% static 'reader/reader.css' %}">
+    <link rel="shortcut icon" href="{% static 'flash.png' %}">
+</head>
+<body class="reader" data-mode="scroll">
+    <header class="reader-bar reader-bar-top">
+        <a href="{% url 'reader:chapters' %}">返回</a>
+        <h1>{{ title }}</h1>
+        <span id="page-count">1 / {{ pages|length }}</span>
+    </header>
+    {# 放在內文前面：Tab 才會先到控制列，不會先跳到話尾而改掉閱讀進度 #}
+    <nav class="reader-bar reader-bar-bottom" aria-label="閱讀控制">
+        {% if prev_url %}<a href="{{ prev_url }}">上一話</a>{% else %}<span class="reader-off">上一話</span>{% endif %}
+        <button type="button" id="prev-page">上一頁</button>
+        <button type="button" id="toggle-mode">改成翻頁</button>
+        <button type="button" id="next-page">下一頁</button>
+        {% if next_url %}<a href="{{ next_url }}">下一話</a>{% else %}<span class="reader-off">下一話</span>{% endif %}
+    </nav>
+    <main id="pages">
+        {% for page in pages %}
+        <div class="reader-page"><img src="{{ page.url }}" alt="第 {{ forloop.counter }} 頁" width="{{ page.width }}" height="{{ page.height }}"{% if forloop.counter > 2 %} loading="lazy"{% endif %}></div>
+        {% endfor %}
+        <div class="reader-end">
+            <p>{{ title }}看完了</p>
+            {% if next_url %}<a class="reader-next" href="{{ next_url }}">看下一話</a>{% else %}<p>已經是最新一話</p>{% endif %}
+        </div>
+    </main>
+    <script src="{% static 'reader/reader.js' %}"></script>
+</body>
+</html>
