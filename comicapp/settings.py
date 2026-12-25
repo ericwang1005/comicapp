@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/3.2/ref/settings/
 """
 
 import os
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -124,6 +125,10 @@ WSGI_APPLICATION = 'comicapp.wsgi.application'
 # 連線字串含密碼，只放環境變數，不可寫進程式碼。
 # 變數名稱用小寫：大寫會成為 Django 設定，除錯頁會把整條連線字串印出來。
 _database_url = os.environ.get('DATABASE_URL', '').strip()
+_database_params = _database_url.partition('?')[2]
+# 只收這幾種參數；其他內容可能是貼錯的密碼，連線出錯時會被原樣印進 log
+_DATABASE_PARAM = (r'sslmode=(disable|allow|prefer|require|verify-ca|verify-full)'
+                   r'|channel_binding=(disable|prefer|require)|connect_timeout=\d{1,3}')
 if _database_url:
     try:
         _database = dj_database_url.parse(
@@ -138,7 +143,10 @@ if _database_url:
         # 之後連線出錯時密碼就會被印進 log，所以要在這裡擋下來
         if (_database['ENGINE'] != 'django.db.backends.postgresql'
                 or not _database['HOST'] or not _database['USER'] or not _database['NAME']
-                or any(c in _database['NAME'] for c in '@:/')):
+                or any(c in _database['NAME'] for c in '@:/')
+                # 多貼的內容會黏在資料庫名稱或參數後面。Neon 的密碼夠長，不會剛好是名稱的一部分
+                or (len(_database['PASSWORD']) >= 12 and _database['PASSWORD'] in _database['NAME'])
+                or not all(re.fullmatch(_DATABASE_PARAM, p) for p in _database_params.split('&') if p)):
             raise ValueError
     except ValueError:
         # from None：不印出原始例外，避免連線字串裡的密碼進到 log

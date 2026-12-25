@@ -1,0 +1,47 @@
+name: 每日更新漫畫與影片
+
+# 排程只會從預設分支（main）執行；repo 60 天沒有任何活動時，GitHub 會自動停用排程。
+on:
+  schedule:
+    - cron: '17 5 * * *'  # 每天台灣時間 13:17；官方多在中午前後上架新集數
+  workflow_dispatch:  # 可在 GitHub 的 Actions 頁面手動執行
+
+permissions:
+  contents: read
+
+concurrency: daily-update
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 確認已設定資料庫
+        # 沒設定的話會寫進用完即丟的 SQLite，看起來成功但網站不會更新
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "${DATABASE_URL//[[:space:]]/}" ]; then
+            echo "::error::請到 Settings → Secrets and variables → Actions 新增 DATABASE_URL"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 產生這次執行用的金鑰
+        # 只跑更新指令，不處理登入，所以不需要正式網站的 SECRET_KEY
+        run: echo "SECRET_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: 更新漫畫
+        id: comics
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python manage.py fetch_comics
+      - name: 更新影片
+        # 漫畫更新失敗也要繼續更新影片；整個工作仍會標示失敗並寄信通知
+        if: ${{ !cancelled() && steps.comics.conclusion != 'skipped' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python manage.py fetch_videos
