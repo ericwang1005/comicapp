@@ -73,6 +73,7 @@ INSTALLED_APPS = [
     'fontawesomefree',
     'crawl',
     'reader',
+    'video',
     'axes',
 ]
 

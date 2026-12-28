@@ -381,7 +381,7 @@ class LayoutTests(LoggedInTestCase):
                 self.client.logout()
             with self.subTest(path=path):
                 tags = parse_tags(self.client.get(path))
-                current = [a['href'] for t, a in tags if 'aria-current' in a]
+                current = [a['href'] for t, a in tags if a.get('aria-current') == 'page']
                 self.assertEqual(current, [path])
 
     def test_empty_index_explains_itself(self):

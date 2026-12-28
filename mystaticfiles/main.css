@@ -139,6 +139,7 @@ main:focus{ outline: none; }
     background: var(--panel);
 }
 .comic-cover img{ display: block; width: 100%; height: 100%; object-fit: cover; }
+.cover-wide img{ object-fit: contain; }
 .comic-update{
     position: absolute;
     left: 0;
@@ -207,6 +208,29 @@ main:focus{ outline: none; }
 .confirm-text{ overflow-wrap: anywhere; }
 .confirm-form{ display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-block: 1.25rem 5rem; }
 .progress-status{ min-height: 1.6em; color: var(--ink-soft); }
+
+/* 漫畫／影片切換 */
+.tabs{ display: flex; margin-top: 1.5rem; }
+.tabs a{
+    min-width: 6rem;
+    padding: .5rem 1rem;
+    border: 2px solid var(--ink);
+    font-weight: 700;
+    text-align: center;
+    text-decoration: none;
+}
+.tabs a + a{ border-left: 0; }
+.tabs a[aria-current]{ background: var(--ink); color: var(--paper); }
+.tabs a:hover{ text-decoration: underline; text-underline-offset: .2em; }
+
+.video-grid{ grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
+.video-grid .comic-cover{ aspect-ratio: 16 / 9; }
+.player{ display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 80vh; border: 3px solid var(--ink); background: #000; }
+.player-note{ margin-top: .5rem; color: var(--ink-soft); font-size: .875rem; }
+.parts{ display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1.5rem; padding: 0; list-style: none; }
+.parts a{ display: block; padding: .5rem .875rem; border: 2px solid var(--ink); text-decoration: none; }
+.parts a[aria-current]{ background: var(--ink); color: var(--paper); font-weight: 700; }
+.parts a:hover{ border-color: var(--red); }
 
 .notice{ max-width: 40rem; margin-bottom: 5rem; }
 .notice a{ margin-left: .5rem; font-weight: 700; }

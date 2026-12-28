@@ -218,6 +218,7 @@ class FavoriteTests(LoggedInTestCase):
             Comic.objects.create(title=str(i), comic_url=f'{URL}{i}/')
             self.post('add', url=f'{URL}{i}/')
         self.client.get('/')
-        for path in ('/', '/favorite.html'):
-            with self.subTest(path=path), self.assertNumQueries(4):  # session、使用者、清單、收藏
+        # session、使用者、清單、收藏；收藏頁多查一次影片
+        for path, count in (('/', 4), ('/favorite.html', 5)):
+            with self.subTest(path=path), self.assertNumQueries(count):
                 self.client.get(path)

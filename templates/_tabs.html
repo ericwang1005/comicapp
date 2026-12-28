@@ -1,0 +1,4 @@
+<nav class="tabs" aria-label="內容類型">
+    <a data-tab href="/"{% if request.path == '/' %} aria-current="true"{% endif %}>漫畫</a>
+    <a data-tab href="{% url 'video:list' %}"{% if request.path != '/' %} aria-current="true"{% endif %}>影片</a>
+</nav>

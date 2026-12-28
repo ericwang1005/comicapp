@@ -1,7 +1,7 @@
 <li class="comic">
-    <a class="comic-link" href="{{ comic.comic_url }}">
+    <a class="comic-link" href="{{ comic.link|default:comic.comic_url }}">
         <span class="comic-cover">
-            <img src="{{ comic.img_url }}" alt="" width="180" height="240" loading="lazy">
+            {% if comic.img_url %}<img src="{{ comic.img_url }}" alt="" width="180" height="240" loading="lazy">{% endif %}
             {% if comic.new_update %}<span class="comic-update">{{ comic.new_update }}</span>{% endif %}
         </span>
         <span class="comic-title">{{ comic.title }}</span>

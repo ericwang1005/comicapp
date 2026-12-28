@@ -33,11 +33,17 @@ def books(request):
 
 
 def favorite(request):
+    from video.views import series_cards  # 避免互相 import
+
     favorites = list(request.user.favorites.all())
     updates = dict(Comic.objects.filter(comic_url__in=[f.url for f in favorites])
                    .values_list('comic_url', 'new_update'))
+    videos = {card['comic_url']: card for card in series_cards()}
     for item in favorites:
-        item.new_update = updates.get(item.url, '')
+        video = videos.get(item.url)
+        item.is_video = video is not None
+        item.link = video['link'] if video else item.url
+        item.new_update = video['new_update'] if video else updates.get(item.url, '')
     return render(request, 'favorite.html', {'favorites': favorites})
 
 

@@ -28,4 +28,5 @@ urlpatterns = [
     path('logout/', views.LogoutView.as_view(), name='logout'),
     path('search.html', views.search, name='search'),
     path('reader/', include('reader.urls')),
+    path('video/', include('video.urls')),
 ]

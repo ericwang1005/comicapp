@@ -11,9 +11,9 @@
     <ul class="comic-grid">
         {% for item in favorites %}
         <li class="comic">
-            <a class="comic-link" href="{{ item.url }}">
-                <span class="comic-cover">
-                    <img src="{{ item.img_url }}" alt="" width="180" height="240" loading="lazy">
+            <a class="comic-link" href="{{ item.link }}">
+                <span class="comic-cover{% if item.is_video %} cover-wide{% endif %}">
+                    {% if item.img_url %}<img src="{{ item.img_url }}" alt="" width="180" height="240" loading="lazy">{% endif %}
                     {% if item.new_update %}<span class="comic-update">{{ item.new_update }}</span>{% endif %}
                 </span>
                 <span class="comic-title">{{ item.title }}</span>
@@ -24,7 +24,7 @@
                 <input type="hidden" name="url" value="{{ item.url }}">
                 <label for="progress-{{ item.pk }}">看到哪裡<span class="visually-hidden">：{{ item.title }}</span></label>
                 <div>
-                    <input id="progress-{{ item.pk }}" name="progress" value="{{ item.progress }}" maxlength="50" placeholder="第 12 話" autocomplete="off">
+                    <input id="progress-{{ item.pk }}" name="progress" value="{{ item.progress }}" maxlength="50" placeholder="{% if item.is_video %}第 12 集{% else %}第 12 話{% endif %}" autocomplete="off">
                     <button type="submit">儲存</button>
                 </div>
                 <p class="progress-status" role="status"></p>

@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ series.title }} {{ current.label }} - Comic App{% endblock %}
+
+{% block content %}
+    <div class="page-head">
+        <h1>{{ series.title }}</h1>
+        <p>{{ current.label }}</p>
+    </div>
+    {# referrerpolicy 不可拿掉：全站預設不送 Referer，YouTube 收不到就拒絕播放 #}
+    <iframe class="player" src="https://www.youtube-nocookie.com/embed/{{ current.id }}"
+            title="{{ series.title }} {{ current.label }}" referrerpolicy="strict-origin-when-cross-origin"
+            allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
+    <p class="player-note">來源：{{ series.info }}官方頻道。<a href="https://www.youtube.com/watch?v={{ current.id }}">無法播放時到 YouTube 看</a></p>
+    <ul class="parts">
+        {% for part in series.parts %}
+        <li><a href="?v={{ part.id }}"{% if part.id == current.id %} aria-current="true"{% endif %}>{{ part.label }}</a></li>
+        {% endfor %}
+    </ul>
+    <p class="notice"><a href="{% url 'video:list' %}">回影片列表</a></p>
+{% endblock %}
