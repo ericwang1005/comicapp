@@ -1,0 +1,70 @@
+/* 顏色變數來自 main.css */
+.reader{ --bar: 3.5rem; }
+.reader-bar{
+    position: fixed;
+    inset-inline: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: var(--bar);
+    padding-inline: max(.5rem, (100% - 50rem) / 2);
+    background: var(--panel);
+    transition: transform .2s;
+}
+.reader-bar-top{ top: 0; border-bottom: 3px solid var(--ink); }
+.reader-bar-bottom{ bottom: 0; border-top: 3px solid var(--ink); }
+/* 工具列收起；用鍵盤移到裡面的按鈕時要再出現 */
+.bars-hidden .reader-bar-top:not(:focus-within){ transform: translateY(-100%); }
+.bars-hidden .reader-bar-bottom:not(:has(:focus-visible)){ transform: translateY(100%); }
+.reader-bar h1{ font-size: 1rem; }
+.reader-bar a, .reader-bar button, .reader-off, #page-count{
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding: 0 .5rem;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    white-space: nowrap;
+}
+.reader-bar a{ text-decoration: none; }
+.reader-bar button{ cursor: pointer; }
+.reader-bar a:hover, .reader-bar button:hover{ text-decoration: underline; text-underline-offset: .2em; }
+.reader-off, .reader-bar button:disabled{ color: var(--ink-soft); opacity: .6; cursor: default; }
+#page-count{ font-variant-numeric: tabular-nums; }
+
+.reader-page img{ display: block; width: 100%; height: auto; background: var(--panel); }
+.reader-end{
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 1rem;
+    min-height: 70vh;
+    padding-bottom: var(--bar);
+}
+.reader-next{
+    padding: .75rem 1.5rem;
+    background: var(--ink);
+    color: var(--paper);
+    font-weight: 700;
+    text-decoration: none;
+}
+.reader-next:hover{ background: var(--red); color: var(--on-red); }
+
+/* 捲動：整話直向相接 */
+[data-mode="scroll"] main{ max-width: 50rem; margin-inline: auto; padding-top: var(--bar); }
+
+/* 翻頁：一次一頁，塞進一個畫面 */
+[data-mode="page"] main{ height: 100vh; height: 100dvh; overflow: hidden; cursor: pointer; }
+[data-mode="page"] .reader-page{ height: 100%; }
+[data-mode="page"] .reader-page img{ height: 100%; object-fit: contain; background: none; }
+[data-mode="page"] .reader-end{ height: 100%; }
+
+@media (max-width: 23rem){
+    .reader-bar{ padding-inline: .25rem; font-size: .875rem; }
+    .reader-bar a, .reader-bar button, .reader-off, #page-count{ padding-inline: .25rem; }
+}
+@media (prefers-reduced-motion: reduce){
+    .reader-bar{ transition: none; }
+}

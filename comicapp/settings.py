@@ -68,7 +68,8 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'main',
     'fontawesomefree',
-    'crawl'
+    'crawl',
+    'reader',
 ]
 
 MIDDLEWARE = [

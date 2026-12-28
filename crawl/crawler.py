@@ -1,117 +1,94 @@
+import hashlib
+import logging
+import time
+from urllib.parse import urljoin, urlsplit
+
 import requests
 from bs4 import BeautifulSoup
-import time
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
-from threading import Thread
+from django.core.cache import cache
+
+logger = logging.getLogger(__name__)
+
+BASE_URL = 'https://www.manhuaren.com'
+HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36'}
+TIMEOUT = (5, 10)  # 連線、讀取的秒數上限，避免卡住整個 worker
+SEARCH_CACHE_SECONDS = 10 * 60
+LIST_PAGES = 5  # 一頁 21 部
 
 
-def get_chrome(url, hide=False):
-    chrome = None
-    try:
-        options = webdriver.ChromeOptions()
-        if hide:
-            options.add_argument('--headless')
-        chrome = webdriver.Chrome(options=options)
-        chrome.get(url)
-        return chrome
-    except Exception as e:
-        print(e)
-        # Chrome 已啟動但網頁載入失敗：呼叫端拿不到 chrome，要在這裡關掉
-        if chrome is not None:
-            chrome.quit()
+def fetch_items(url, list_class, params=None):
+    """取得頁面中 <ul class=list_class> 底下的所有 <li>；連不上或版面改了就丟例外。"""
+    resp = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
+    resp.raise_for_status()
+    resp.encoding = 'utf-8'
+    ul = BeautifulSoup(resp.text, 'lxml').find('ul', class_=list_class)
+    if ul is None:
+        raise ValueError(f'找不到清單 {list_class}，來源網站可能改版了')
+    return ul.find_all('li')
 
 
-def getSoup(url, post_data=None):
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36'}
-    try:
-        if post_data is not None:
-            resp = requests.post(url, post_data, headers=headers)
-        else:
-            resp = requests.get(url, headers=headers)
-        resp.encoding = 'utf-8'
-        if resp.status_code == 200:
-            soup = BeautifulSoup(resp.text, 'lxml')
-            return soup
-        else:
-            print('網頁取得失敗')
-    except Exception as e:
-        print('網址錯誤', e)
-
-
-def update_btn(key):
-    keys = key
-    thread = Thread(target=search_comic, args=(keys,))
-    thread.start()
-
-
-def search_comic(keys):
-    """回傳搜尋結果清單（沒有結果時是空清單）；爬蟲失敗時回傳 None。"""
+def parse_items(items, parse):
+    """逐筆解析，壞的那筆略過；全部都失敗代表版面改了，丟例外而不是當成沒有資料。"""
     datas = []
-    try:
-        url = 'https://www.manhuaren.com/search/'
-        chrome = get_chrome(url, hide=True)
-        search_xpath = '/html/body/div[1]/div/input'
-        element = chrome.find_element(By.XPATH, search_xpath)
-        element.clear()
-        time.sleep(1)
-        element.send_keys(f'{keys}')
-        time.sleep(1)
-        element.send_keys(Keys.RETURN)
-        confirm_xpath = '/html/body/div[1]/a[2]'
-        chrome.find_element(By.XPATH, confirm_xpath).click()
-        scroll_window(chrome=chrome)
-        soup = BeautifulSoup(chrome.page_source, 'lxml')
-        comic_list = soup.find('ul', class_="book-list").find_all('li')
-        for comic in comic_list:
-            link = 'https://www.manhuaren.com' + \
-                comic.find('a').get('href')
-            title = comic.find('a').get('title')
-            info = comic.find('p', class_='book-list-info-desc').text.strip()
-            img_url = comic.find('img').get('src')
-            datas.append([title, link, info, img_url])
-        return datas
-
-    except Exception as e:
-        print(e)
-    finally:
-        # Chrome 啟動失敗時 get_chrome 回傳 None
-        if chrome is not None:
-            chrome.quit()
-
-
-def quick_pick_comic(url):
-    datas = []
-    chrome = get_chrome(url, hide=True)
-    try:
-        comic_xpath = '/html/body/ul[1]/li[1]/a'
-        chrome.find_element(By.XPATH, comic_xpath).click()
-        scroll_window(chrome=chrome)
-        soup = BeautifulSoup(chrome.page_source, 'lxml')
-        content = []
-        manga_list = soup.find('ul', class_="manga-list-2")
-        if manga_list is not None:
-            content = manga_list.findAll('li')
+    for item in items:
         try:
-            for comic in content:
-                title = comic.find('p').text.strip()
-                new_update = comic.find(
-                    'p', class_='manga-list-2-tip').text.strip()
-                comic_url = 'https://www.manhuaren.com'+comic.find('a').get('href')
-                img_url = comic.find('img').get('src')
-                datas.append([title, new_update, comic_url, img_url])
-        except Exception as e:
-            print(e)
-    finally:
-        if chrome is not None:
-            chrome.quit()
+            datas.append(parse(item))
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            logger.warning('略過一筆無法解析的漫畫：%r', e)
+    if items and not datas:
+        raise ValueError('每一筆漫畫都解析失敗，來源網站可能改版了')
     return datas
 
 
-def scroll_window(chrome, start=0, end=10000, step=500, delay_time=0.5):
-    while start <= end:
-        chrome.execute_script(f'window.scrollTo({start},{start+step})')
-        start += step
-        time.sleep(delay_time)
+def comic_page_url(item):
+    """漫畫頁的完整網址。去掉 ?from= 之類的參數，同一部漫畫才會只有一個網址。"""
+    return urljoin(BASE_URL, urlsplit(item.find('a')['href']).path)
+
+
+def parse_search_item(item):
+    return [
+        item.find('a')['title'],
+        comic_page_url(item),
+        item.find('p', class_='book-list-info-desc').text.strip(),
+        item.find('img')['src'],
+    ]
+
+
+def parse_list_item(item):
+    return [
+        item.find('p').text.strip(),
+        item.find('p', class_='manga-list-2-tip').text.strip(),
+        comic_page_url(item),
+        item.find('img')['src'],
+    ]
+
+
+def search_comic(keys):
+    """回傳搜尋結果清單（沒有結果時是空清單）；爬蟲失敗時回傳 None。
+    成功的結果會快取，失敗不快取，下次搜尋就能重試。"""
+    # 關鍵字可能很長或含空白，雜湊後才適合當快取鍵
+    cache_key = 'search:' + hashlib.sha256(keys.encode()).hexdigest()
+    datas = cache.get(cache_key)
+    if datas is not None:
+        return datas
+    try:
+        items = fetch_items(f'{BASE_URL}/search', 'book-list', {'title': keys, 'language': 1})
+        datas = parse_items(items, parse_search_item)
+    except (requests.RequestException, ValueError) as e:
+        logger.warning('搜尋失敗：%s', e)
+        return None
+    cache.set(cache_key, datas, SEARCH_CACHE_SECONDS)
+    return datas
+
+
+def quick_pick_comic(pages=LIST_PAGES):
+    """抓漫畫清單前幾頁。任何一頁失敗就丟例外，由 fetch_comics 指令回報失敗。"""
+    datas = {}
+    for page in range(1, pages + 1):
+        if page > 1:
+            time.sleep(1)  # 不要連續打來源網站
+        items = fetch_items(f'{BASE_URL}/manhua-list-p{page}/', 'manga-list-2')
+        for data in parse_items(items, parse_list_item):
+            datas.setdefault(data[2], data)  # 換頁途中排序變動，同一部可能出現兩次
+    return list(datas.values())

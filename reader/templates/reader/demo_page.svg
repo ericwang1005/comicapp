@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 1080" width="720" height="1080">
+<defs><pattern id="d" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="7" cy="7" r="3" fill="#17202e" opacity=".35"/></pattern></defs>
+<rect width="720" height="1080" fill="#fff"/>
+<g stroke="#17202e" stroke-width="6" fill="#f7fafb">
+{% if layout == 0 %}<path d="M30 30H690V400L30 480Z"/><path d="M30 510L690 430V1050H30Z" fill="url(#d)"/>
+{% elif layout == 1 %}<path d="M30 30H400L340 500H30Z" fill="url(#d)"/><path d="M430 30H690V500H370Z"/><path d="M30 530H690V1050H30Z"/>
+{% else %}<path d="M30 30H690V330H30Z"/><path d="M30 360H690V700H30Z" fill="url(#d)"/><path d="M30 730H330V1050H30Z"/><path d="M360 730H690V1050H360Z" fill="#c8202f"/>{% endif %}
+</g>
+<g font-family="sans-serif" text-anchor="middle" fill="#17202e" stroke="#fff" stroke-width="14" paint-order="stroke">
+<text x="360" y="640" font-size="260" font-weight="800">{{ page }}</text>
+<text x="360" y="960" font-size="34">示範頁 {{ title }} {{ page }}/{{ page_count }}</text>
+</g>
+</svg>

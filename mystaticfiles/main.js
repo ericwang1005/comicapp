@@ -11,7 +11,7 @@ toTop.addEventListener('click', function(){
     window.scrollTo({top: 0});
 });
 
-// 搜尋是即時爬蟲，要等十幾秒：送出後鎖住按鈕並顯示進度，避免重複送出
+// 搜尋是即時爬蟲，來源網站慢時要等幾秒：送出後鎖住按鈕並顯示進度，避免重複送出
 const searchForm = document.forms.search;
 const searchButton = searchForm.querySelector('button');
 
