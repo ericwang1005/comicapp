@@ -5,6 +5,40 @@
 {% block content %}
     <div class="page-head">
         <h1>收藏</h1>
+        {% if favorites %}<p>共 {{ favorites|length }} 部</p>{% endif %}
     </div>
-    <p class="notice">收藏功能還沒開放。<a href="/">看漫畫更新</a></p>
+    {% if favorites %}
+    <ul class="comic-grid">
+        {% for item in favorites %}
+        <li class="comic">
+            <a class="comic-link" href="{{ item.url }}">
+                <span class="comic-cover">
+                    <img src="{{ item.img_url }}" alt="" width="180" height="240" loading="lazy">
+                    {% if item.new_update %}<span class="comic-update">{{ item.new_update }}</span>{% endif %}
+                </span>
+                <span class="comic-title">{{ item.title }}</span>
+            </a>
+            <form class="progress-form" action="{% url 'change_favorite' %}" method="post">
+                {% csrf_token %}
+                <input type="hidden" name="op" value="progress">
+                <input type="hidden" name="url" value="{{ item.url }}">
+                <label for="progress-{{ item.pk }}">看到哪裡<span class="visually-hidden">：{{ item.title }}</span></label>
+                <div>
+                    <input id="progress-{{ item.pk }}" name="progress" value="{{ item.progress }}" maxlength="50" placeholder="第 12 話" autocomplete="off">
+                    <button type="submit">儲存</button>
+                </div>
+                <p class="progress-status" role="status"></p>
+            </form>
+            <form class="favorite-form" action="{% url 'change_favorite' %}" method="post" data-reload>
+                {% csrf_token %}
+                <input type="hidden" name="op" value="remove">
+                <input type="hidden" name="url" value="{{ item.url }}">
+                <button type="submit">取消收藏<span class="visually-hidden">：{{ item.title }}</span></button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="notice">還沒有收藏，在漫畫下方按「加入收藏」就會出現在這裡。<a href="/">看漫畫更新</a></p>
+    {% endif %}
 {% endblock %}

@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+
+{% block title %}取消收藏 - Comic App{% endblock %}
+
+{% block content %}
+    <div class="page-head">
+        <h1>取消收藏</h1>
+    </div>
+    <p class="confirm-text">取消收藏「{{ item.title }}」會一併刪除進度「{{ item.progress }}」，確定嗎？</p>
+    <form class="confirm-form" action="{% url 'change_favorite' %}" method="post">
+        {% csrf_token %}
+        <input type="hidden" name="op" value="remove">
+        <input type="hidden" name="url" value="{{ item.url }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <input type="hidden" name="confirm" value="1">
+        <button type="submit">確定取消收藏</button>
+        <a href="{% url 'favorite' %}">保留收藏</a>
+    </form>
+{% endblock %}

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -12,6 +13,24 @@ class Comic(models.Model):
 
     class Meta:
         ordering = ['-fetched_at']
+
+    def __str__(self):
+        return self.title
+
+
+class Favorite(models.Model):
+    """使用者的收藏。直接存片名與封面而不是關聯到 Comic：
+    搜尋結果是即時爬的，不一定在 Comic 裡。"""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='favorites')
+    url = models.URLField(max_length=500)
+    title = models.CharField(max_length=255)
+    img_url = models.URLField(max_length=500, blank=True)
+    progress = models.CharField('看到哪裡', max_length=50, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [models.UniqueConstraint(fields=['user', 'url'], name='unique_favorite_per_user')]
 
     def __str__(self):
         return self.title

@@ -7,4 +7,13 @@
         <span class="comic-title">{{ comic.title }}</span>
     </a>
     {% if comic.info %}<p class="comic-info">{{ comic.info }}</p>{% endif %}
+    <form class="favorite-form" action="{% url 'change_favorite' %}" method="post">
+        {% csrf_token %}
+        <input type="hidden" name="op" value="{% if comic.progress is None %}add{% else %}remove{% endif %}">
+        <input type="hidden" name="url" value="{{ comic.comic_url }}">
+        <input type="hidden" name="title" value="{{ comic.title }}">
+        <input type="hidden" name="img_url" value="{{ comic.img_url }}">
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button type="submit"><span class="favorite-label">{% if comic.progress is None %}加入收藏{% else %}取消收藏{% endif %}</span><span class="visually-hidden">：{{ comic.title }}</span></button>
+    </form>
 </li>
