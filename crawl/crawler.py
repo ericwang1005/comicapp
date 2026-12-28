@@ -8,6 +8,7 @@ from threading import Thread
 
 
 def get_chrome(url, hide=False):
+    chrome = None
     try:
         options = webdriver.ChromeOptions()
         if hide:
@@ -17,6 +18,9 @@ def get_chrome(url, hide=False):
         return chrome
     except Exception as e:
         print(e)
+        # Chrome 已啟動但網頁載入失敗：呼叫端拿不到 chrome，要在這裡關掉
+        if chrome is not None:
+            chrome.quit()
 
 
 def getSoup(url, post_data=None):
@@ -44,6 +48,7 @@ def update_btn(key):
 
 
 def search_comic(keys):
+    """回傳搜尋結果清單（沒有結果時是空清單）；爬蟲失敗時回傳 None。"""
     datas = []
     try:
         url = 'https://www.manhuaren.com/search/'
@@ -72,33 +77,36 @@ def search_comic(keys):
     except Exception as e:
         print(e)
     finally:
-        chrome.quit()
+        # Chrome 啟動失敗時 get_chrome 回傳 None
+        if chrome is not None:
+            chrome.quit()
 
 
 def quick_pick_comic(url):
     datas = []
     chrome = get_chrome(url, hide=True)
-    comic_xpath = '/html/body/ul[1]/li[1]/a'
-    chrome.find_element(By.XPATH, comic_xpath).click()
-    scroll_window(chrome=chrome)
-    soup = BeautifulSoup(chrome.page_source, 'lxml')
-    content = []
-    manga_list = soup.find('ul', class_="manga-list-2")
-    if manga_list is not None:
-        content = manga_list.findAll('li')
     try:
-        for comic in content:
-            title = comic.find('p').text.strip()
-            new_update = comic.find(
-                'p', class_='manga-list-2-tip').text.strip()
-            comic_url = 'https://www.manhuaren.com'+comic.find('a').get('href')
-            img_url = comic.find('img').get('src')
-            datas.append([title, new_update, comic_url, img_url])
-    except Exception as e:
-        print(e)
+        comic_xpath = '/html/body/ul[1]/li[1]/a'
+        chrome.find_element(By.XPATH, comic_xpath).click()
+        scroll_window(chrome=chrome)
+        soup = BeautifulSoup(chrome.page_source, 'lxml')
+        content = []
+        manga_list = soup.find('ul', class_="manga-list-2")
+        if manga_list is not None:
+            content = manga_list.findAll('li')
+        try:
+            for comic in content:
+                title = comic.find('p').text.strip()
+                new_update = comic.find(
+                    'p', class_='manga-list-2-tip').text.strip()
+                comic_url = 'https://www.manhuaren.com'+comic.find('a').get('href')
+                img_url = comic.find('img').get('src')
+                datas.append([title, new_update, comic_url, img_url])
+        except Exception as e:
+            print(e)
     finally:
-        if chrome != None:
-            chrome.close()
+        if chrome is not None:
+            chrome.quit()
     return datas
 
 

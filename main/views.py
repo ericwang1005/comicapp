@@ -25,17 +25,27 @@ def favorite(request):
 
 def search(request):
     result = []
-    if request.method == 'GET':
-        key = request.GET.get('key')
+    message = ''
+    key = request.GET.get('key', '').strip()
+    if not key:
+        # 沒有關鍵字就不要開 Chrome
+        message = '請輸入要搜尋的漫畫名稱'
+    else:
         datas = crawling.search_comic(keys=key)
-        for data in datas:
-            context = {}
-            context['title'] = data[0]
-            context['comic_url'] = data[1]
-            context['info'] = data[2]
-            context['img_url'] = data[-1]
-            result.append(context)
-    return render(request, 'search.html', {'comic_result': result})
+        if datas is None:
+            # None 代表爬蟲失敗，空清單才是真的沒有結果
+            message = '搜尋暫時無法使用，請稍後再試'
+        elif not datas:
+            message = f'找不到「{key}」相關的漫畫'
+        else:
+            for data in datas:
+                context = {}
+                context['title'] = data[0]
+                context['comic_url'] = data[1]
+                context['info'] = data[2]
+                context['img_url'] = data[-1]
+                result.append(context)
+    return render(request, 'search.html', {'comic_result': result, 'message': message})
 
 
 def login(request):

@@ -1,23 +1,26 @@
-let mybutton = document.getElementById('btn-back-to-top')
-// user 滾動超過20顯現
-window.onscroll = function(){
-    scrollFunction();
-};
+// 往下捲超過一個畫面才顯示「回到頂端」
+const toTop = document.getElementById('btn-back-to-top');
 
-function scrollFunction(){
-    if (
-        document.body.scrollTop > 20 ||
-        document.documentElement.scrollTop >20
-    ){
-        mybutton.style.display='block'
-    }else{
-        mybutton.style.display = 'none'
-    }
+function updateToTop(){
+    toTop.hidden = window.scrollY < window.innerHeight;
 }
+window.addEventListener('scroll', updateToTop, {passive: true});
+updateToTop();
 
-mybutton.addEventListener('click',backToTop);
+toTop.addEventListener('click', function(){
+    window.scrollTo({top: 0});
+});
 
-function backToTop(){
-    document.body.scrollTop = 0;
-    document.documentElement.scrollTop = 0;
-}
+// 搜尋是即時爬蟲，要等十幾秒：送出後鎖住按鈕並顯示進度，避免重複送出
+const searchForm = document.forms.search;
+const searchButton = searchForm.querySelector('button');
+
+searchForm.addEventListener('submit', function(){
+    searchButton.disabled = true;
+    searchButton.textContent = '搜尋中…';
+});
+// 按上一頁回來時，瀏覽器可能還原成送出後的狀態
+window.addEventListener('pageshow', function(){
+    searchButton.disabled = false;
+    searchButton.textContent = '搜尋';
+});
