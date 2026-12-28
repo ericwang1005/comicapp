@@ -1,20 +1,28 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from html.parser import HTMLParser
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.parse import urlencode
 
 import requests
+from axes.models import AccessAttempt
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.contrib.sessions.models import Session
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.urls import get_resolver, reverse
+from django.utils import timezone
 from django.utils.html import escape
 
 import crawl.crawler as crawling
@@ -34,10 +42,18 @@ class ProxiedHttpsClient(Client):
         super().__init__(*args, **kwargs)
 
 
-class ViewSmokeTests(TestCase):
-    """基本 smoke test：確認各頁面可正常回應，且首頁已從即時爬蟲抽離為讀 DB。"""
+class LoggedInTestCase(TestCase):
+    """全站都要登入才能看；測頁面內容的測試先登入。"""
 
     client_class = ProxiedHttpsClient
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(get_user_model().objects.create_user('reader'))
+
+
+class ViewSmokeTests(LoggedInTestCase):
+    """基本 smoke test：確認各頁面可正常回應，且首頁已從即時爬蟲抽離為讀 DB。"""
 
     def test_index_empty_db_returns_200(self):
         """DB 為空時首頁仍正常渲染（不依賴即時爬蟲）。"""
@@ -57,7 +73,7 @@ class ViewSmokeTests(TestCase):
         self.assertContains(resp, '測試漫畫')
 
     def test_static_pages_return_200(self):
-        for path in ['/home.html', '/books.html', '/favorite.html', '/login.html']:
+        for path in ['/home.html', '/books.html', '/favorite.html']:
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
 
@@ -74,10 +90,8 @@ class ViewSmokeTests(TestCase):
         self.assertEqual(resp.status_code, 200)
 
 
-class SearchViewTests(TestCase):
+class SearchViewTests(LoggedInTestCase):
     """搜尋頁的四種情況都要有明確結果，不可 500。爬蟲一律 mock，不連網。"""
-
-    client_class = ProxiedHttpsClient
 
     FAILED = '搜尋暫時無法使用'
     NO_KEY = '請輸入要搜尋的漫畫名稱'
@@ -283,10 +297,8 @@ def parse_tags(resp):
     return parser.tags
 
 
-class TemplateAttributeTests(TestCase):
+class TemplateAttributeTests(LoggedInTestCase):
     """爬來的資料放進 HTML 屬性時要有引號：含空白的值不可被截斷或變成新屬性。"""
-
-    client_class = ProxiedHttpsClient
 
     TITLE = 'One Piece onerror=alert(1) "x"'
     URL = 'https://example.com/c?a=1 onclick=alert(2)'
@@ -312,10 +324,8 @@ class TemplateAttributeTests(TestCase):
             self.assert_card_intact(self.client.get('/search.html', {'key': 'x'}))
 
 
-class CardTextTests(TestCase):
+class CardTextTests(LoggedInTestCase):
     """卡片上爬來的話數與簡介要顯示，而且要跳脫。"""
-
-    client_class = ProxiedHttpsClient
 
     def test_new_update_is_shown_escaped(self):
         Comic.objects.create(title='t', new_update='<i>第1話</i>',
@@ -329,27 +339,29 @@ class CardTextTests(TestCase):
                             '&lt;i&gt;簡介&lt;/i&gt;')
 
 
-class NavSearchFormTests(TestCase):
+class NavSearchFormTests(LoggedInTestCase):
     """每個有導覽列的頁面，搜尋框都要能送到搜尋頁，且不把 CSRF token 帶進網址。"""
-
-    client_class = ProxiedHttpsClient
 
     def test_search_form_works_on_every_page(self):
         for path in ['/', '/home.html', '/books.html', '/favorite.html', '/search.html']:
             with self.subTest(path=path):
                 resp = self.client.get(path)
                 tags = parse_tags(resp)
-                forms = [a for t, a in tags if t == 'form']
-                self.assertEqual(len(forms), 1)
-                self.assertEqual(forms[0].get('action'), '/search.html')
-                self.assertEqual(forms[0].get('method'), 'get')
-                self.assertEqual([a.get('name') for t, a in tags if t == 'input'], ['key'])
+                starts = [i for i, (t, a) in enumerate(tags) if t == 'form' and a.get('role') == 'search']
+                self.assertEqual(len(starts), 1)
+                form = tags[starts[0]][1]
+                self.assertEqual(form.get('action'), '/search.html')
+                self.assertEqual(form.get('method'), 'get')
+                # 整個表單只能有 key 一個欄位：多了 CSRF token 就會被帶進網址
+                html = resp.content.decode()
+                start = html.index('<form name="search"')
+                self.assertEqual(re.findall(r'<input[^>]* name="([^"]*)"', html[start:html.index('</form>', start)]),
+                                 ['key'])
 
 
-class LayoutTests(TestCase):
-    client_class = ProxiedHttpsClient
-
+class LayoutTests(LoggedInTestCase):
     def test_login_form_posts_so_password_stays_out_of_url(self):
+        self.client.logout()
         tags = parse_tags(self.client.get('/login.html'))
         form = next(a for t, a in tags if t == 'form' and a.get('class') == 'login-form')
         self.assertEqual(form.get('method'), 'post')
@@ -359,12 +371,14 @@ class LayoutTests(TestCase):
     def test_search_box_keeps_key_intact(self, mock_search):
         key = 'a" onfocus="alert(1)'
         tags = parse_tags(self.client.get('/search.html', {'key': key}))
-        box = next(a for t, a in tags if t == 'input')
+        box = next(a for t, a in tags if t == 'input' and a.get('name') == 'key')
         self.assertEqual(box.get('value'), key)
         self.assertNotIn('onfocus', box)
 
     def test_nav_marks_current_page(self):
         for path in ['/', '/books.html', '/favorite.html', '/login.html']:
+            if path == '/login.html':
+                self.client.logout()
             with self.subTest(path=path):
                 tags = parse_tags(self.client.get(path))
                 current = [a['href'] for t, a in tags if 'aria-current' in a]
@@ -433,8 +447,10 @@ class LoginTests(TestCase):
     def test_logout_requires_post(self):
         """用 GET 登出的話，別的網站放一張圖片就能把人登出。"""
         self.login()
-        self.assertEqual(self.client.get('/logout/').status_code, 405)
-        self.assert_logged_in(True)
+        for path in ('/logout/', '/admin/logout/'):
+            with self.subTest(path=path):
+                self.assertRedirects(self.client.get(path), '/')
+                self.assert_logged_in(True)
 
     def test_login_and_logout_require_csrf_token(self):
         client = ProxiedHttpsClient(enforce_csrf_checks=True)
@@ -471,27 +487,214 @@ class LoginTests(TestCase):
                 self.assertEqual(self.client.get(path).status_code, 404)
 
     def test_nav_shows_login_or_logout(self):
-        for path in ('/', '/books.html', '/favorite.html', '/search.html', '/reader/'):
-            with self.subTest(path=path):
-                self.client.logout()
-                self.check_nav(path)
-
-    def check_nav(self, path):
-        def nav():
+        def nav(path):
             tags = parse_tags(self.client.get(path))
             return ([a['href'] for t, a in tags if t == 'a' and 'login' in a.get('href', '')],
                     [a['method'] for t, a in tags if t == 'form' and a.get('action') == '/logout/'])
-        self.assertEqual(nav(), (['/login.html'], []))
+        self.assertEqual(nav('/login.html'), (['/login.html'], []))
         self.login()
-        self.assertEqual(nav(), ([], ['post']))
+        for path in ('/', '/books.html', '/favorite.html', '/search.html', '/reader/'):
+            with self.subTest(path=path):
+                self.assertEqual(nav(path), ([], ['post']))
+
+    def test_login_never_returns_to_logout(self):
+        """另一個分頁已登出、這頁再按登出時，會帶著 next=/logout/ 來登入。"""
+        resp = self.client.post('/logout/')
+        self.assertIn('next=/logout/', resp['Location'])
+        for target in ('/logout/', '/logout', 'logout', '/log%6Fut/', '/admin/logout/'):
+            with self.subTest(target=target):
+                self.login(next=target)
+                resp = self.client.get(target if target[0] == '/' else '/' + target, follow=True)
+                self.assertEqual(resp.redirect_chain[-1][0], '/')
+                self.assertEqual(resp.status_code, 200)
+                self.assert_logged_in(True)
+                self.client.logout()
 
     def test_logged_in_user_skips_login_page(self):
         self.login()
         # next 指回登入頁自己時，不可無限轉址或回 500
-        for params in ({}, {'next': '/login.html'}):
+        for target in ('', '/login.html', '/login.html?a=1', '#', '#x', '?next=%23x', '/./login.html'):
+            params = {'next': target}
             with self.subTest(params=params):
                 self.assertRedirects(self.client.get('/login.html', params), '/',
                                      fetch_redirect_response=False)
+
+
+def site_views(patterns=None, prefix=''):
+    """列出網站所有網址與 view（不含 admin，它有自己的登入檢查）。"""
+    for p in get_resolver().url_patterns if patterns is None else patterns:
+        path = prefix + str(p.pattern)
+        if getattr(p, 'app_name', None) == 'admin':
+            continue
+        if hasattr(p, 'url_patterns'):
+            yield from site_views(p.url_patterns, path)
+        else:
+            yield path, p.callback
+
+
+class LoginRequiredTests(TestCase):
+    """網站只給自己用：除了登入頁，沒登入什麼都看不到。"""
+
+    client_class = ProxiedHttpsClient
+
+    def test_only_login_page_is_public(self):
+        public = [path for path, view in site_views() if not getattr(view, 'login_required', True)]
+        self.assertEqual(public, ['login.html'])
+        self.assertEqual(self.client.get('/login.html').status_code, 200)
+        self.assertEqual(self.client.get('/admin/login/').status_code, 200)
+
+    @patch('crawl.crawler.search_comic')
+    def test_anonymous_is_sent_to_login_and_never_crawls(self, mock_search):
+        for path in ('/', '/home.html', '/books.html', '/favorite.html', '/search.html?key=x',
+                     '/reader/', '/reader/demo/1/', '/reader/demo/1/1.svg'):
+            with self.subTest(path=path):
+                resp = self.client.get(path)
+                self.assertRedirects(resp, '/login.html?' + urlencode({'next': path}, safe='/'),
+                                     fetch_redirect_response=False)
+        mock_search.assert_not_called()
+
+    def test_login_returns_to_requested_page(self):
+        get_user_model().objects.create_user('eric', password='correct-horse-9')
+        login_url = self.client.get('/reader/demo/1/')['Location']
+        hidden = next(a for t, a in parse_tags(self.client.get(login_url)) if a.get('name') == 'next')
+        resp = self.client.post('/login.html', {
+            'username': 'eric', 'password': 'correct-horse-9', 'next': hidden['value']})
+        self.assertRedirects(resp, '/reader/demo/1/')
+
+    def test_visitors_never_create_sessions(self):
+        """假的 cookie 亂打網址，不可在資料庫留下空的 session。"""
+        for path in ('/', '/login.html', '/favicon.ico', '/nope', '/reader'):
+            with self.subTest(path=path):
+                self.client.cookies['sessionid'] = 'x' * 32
+                self.client.get(path)
+                self.assertEqual(Session.objects.count(), 0)
+
+    def test_session_is_written_once_a_day(self):
+        self.client.force_login(get_user_model().objects.create_user('eric'))
+        self.assertIn('sessionid', self.client.get('/books.html').cookies)
+        self.assertNotIn('sessionid', self.client.get('/books.html').cookies)
+
+    def test_login_lasts_90_days_from_last_visit(self):
+        days = 24 * 60 * 60
+        self.client.force_login(get_user_model().objects.create_user('eric'))
+        start = timezone.now()
+        # 每次造訪都重新計算 90 天；超過 90 天沒來才要重新登入
+        for day, status in [(0, 200), (89, 200), (178, 200), (269, 302)]:
+            with self.subTest(day=day), patch('django.utils.timezone.now',
+                                              return_value=start + timedelta(days=day)):
+                resp = self.client.get('/books.html')
+                self.assertEqual(resp.status_code, status)
+                if status == 200:
+                    self.assertEqual(resp.cookies['sessionid']['max-age'], 90 * days)
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class LoginLockoutTests(TestCase):
+    """同一帳號連續錯 10 次鎖 15 分鐘，可在後台解除。"""
+
+    client_class = ProxiedHttpsClient
+    PASSWORD = 'correct-horse-9'
+
+    @classmethod
+    def setUpTestData(cls):
+        User = get_user_model()
+        cls.user = User.objects.create_user('eric', password=cls.PASSWORD)
+        cls.admin = User.objects.create_superuser('boss', password=cls.PASSWORD)
+
+    def login(self, password, username='eric', path='/login.html', **extra):
+        return self.client.post(path, {'username': username, 'password': password}, **extra)
+
+    def fail(self, times, **kwargs):
+        for _ in range(times):
+            resp = self.login('wrong', **kwargs)
+        return resp
+
+    def assert_locked(self, resp):
+        self.assertContains(resp, '請 15 分鐘後再試', status_code=429)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_ninth_failure_is_allowed_and_success_resets_count(self):
+        for _ in range(2):
+            self.assertEqual(self.fail(9).status_code, 200)
+            self.assertEqual(self.login(self.PASSWORD).status_code, 302)
+            self.client.logout()
+
+    def test_tenth_failure_locks_even_with_correct_password(self):
+        self.assert_locked(self.fail(10))
+        self.assert_locked(self.login(self.PASSWORD))
+
+    def test_changing_ip_browser_or_login_page_does_not_help(self):
+        self.fail(4, REMOTE_ADDR='10.0.0.1')
+        self.fail(3, HTTP_USER_AGENT='other', HTTP_X_FORWARDED_FOR='1.2.3.4')
+        self.fail(3, path='/admin/login/')
+        self.assert_locked(self.login(self.PASSWORD))
+        self.assert_locked(self.login(self.PASSWORD, path='/admin/login/'))
+
+    def test_unknown_username_locks_the_same_way(self):
+        self.assert_locked(self.fail(10, username='nobody'))
+
+    def test_other_accounts_and_existing_sessions_are_not_affected(self):
+        signed_in = ProxiedHttpsClient()
+        signed_in.force_login(self.user)
+        self.fail(10)
+        self.assertEqual(signed_in.get('/').status_code, 200)
+        self.assertEqual(self.login(self.PASSWORD, username='boss').status_code, 302)
+
+    def age_attempts(self, minutes):
+        for attempt in AccessAttempt.objects.all():
+            attempt.attempt_time -= timedelta(minutes=minutes)
+            attempt.save()
+
+    def test_unlocks_after_15_minutes_even_if_guessing_continues(self):
+        self.fail(10)
+        self.age_attempts(14)
+        self.assert_locked(self.fail(3))
+        self.age_attempts(2)
+        self.assertEqual(self.login(self.PASSWORD).status_code, 302)
+
+    def test_admin_can_unlock(self):
+        self.fail(5)
+        self.fail(5, HTTP_USER_AGENT='other')
+        self.fail(10, username='nobody')
+        admin = ProxiedHttpsClient()
+        admin.force_login(self.admin)
+        url = reverse('admin:axes_accessattempt_changelist')
+        self.assertContains(admin.get(url), '解除鎖定')
+        # 同一帳號有兩筆紀錄，只勾一筆也要整個帳號解鎖
+        admin.post(url, {'action': 'unlock', '_selected_action': [
+            AccessAttempt.objects.filter(username='eric').first().pk]})
+        self.assertFalse(AccessAttempt.objects.filter(username='eric').exists())
+        self.assertEqual(self.login(self.PASSWORD).status_code, 302)
+        self.client.logout()
+        self.assert_locked(self.login('wrong', username='nobody'))
+
+    def test_only_staff_with_delete_permission_can_unlock(self):
+        self.fail(10)
+        attempt = AccessAttempt.objects.get()
+        url = reverse('admin:axes_accessattempt_changelist')
+        staff = get_user_model().objects.create_user('staff', is_staff=True)
+        client = ProxiedHttpsClient()
+        for codename, unlocked in [('view_accessattempt', False), ('delete_accessattempt', True)]:
+            staff.user_permissions.add(Permission.objects.get(codename=codename))
+            client.force_login(staff)
+            with self.subTest(codename=codename):
+                client.post(url, {'action': 'unlock', '_selected_action': [attempt.pk]})
+                self.assertEqual(AccessAttempt.objects.exists(), not unlocked)
+
+    def test_attempts_cannot_be_edited_by_hand(self):
+        self.fail(1)
+        admin = ProxiedHttpsClient()
+        admin.force_login(self.admin)
+        pk = AccessAttempt.objects.get().pk
+        for name, args in [('add', []), ('change', [pk]), ('delete', [pk])]:
+            with self.subTest(name=name):
+                resp = admin.post(reverse(f'admin:axes_accessattempt_{name}', args=args), {'post': 'yes'})
+                self.assertEqual(resp.status_code, 403)
+
+    def test_password_is_not_stored(self):
+        self.login('my-secret-guess')
+        attempt = AccessAttempt.objects.get()
+        self.assertNotIn('my-secret-guess', str(vars(attempt)))
 
 
 class ComicModelTests(TestCase):
@@ -538,7 +741,7 @@ class SslRedirectTests(TestCase):
         self.assertTrue(resp['Location'].startswith('https://'))
 
     def test_request_forwarded_as_https_is_not_redirected(self):
-        resp = self.client.get('/home.html', HTTP_X_FORWARDED_PROTO='https')
+        resp = self.client.get('/login.html', HTTP_X_FORWARDED_PROTO='https')
         self.assertEqual(resp.status_code, 200)
 
 

@@ -1,5 +1,6 @@
 from xml.etree import ElementTree
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
@@ -7,6 +8,9 @@ from reader.views import DEMO_CHAPTERS
 
 
 class ReaderTests(TestCase):
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user('reader'))
+
     def get(self, name, *args):
         # 正式環境設定會把 http 轉址到 https，測試帶上 Render 的轉發標頭
         return self.client.get(reverse(f'reader:{name}', args=args), HTTP_X_FORWARDED_PROTO='https')

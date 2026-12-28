@@ -1,5 +1,7 @@
+from urllib.parse import urljoin, urlsplit
+
 from django.contrib.auth import views as auth_views
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 import crawl.crawler as crawling
 from main.models import Comic
 # Create your views here.
@@ -52,6 +54,16 @@ class LoginView(auth_views.LoginView):
     redirect_authenticated_user = True
 
     def get_redirect_url(self):
-        # next 指回登入頁自己會變成無限轉址，當作沒有指定，改回首頁
+        # next 指回登入頁會無限轉址，當作沒有指定，改回首頁。
+        # next 可能是「#」這類相對網址，要先換算成實際路徑再比較
         url = super().get_redirect_url()
-        return '' if url == self.request.path else url
+        path = urlsplit(urljoin(self.request.path, url)).path
+        return '' if path == self.request.path else url
+
+
+class LogoutView(auth_views.LogoutView):
+    """只有 POST 會登出。直接開網址（例如登入後的 next 指到這裡）就回首頁，不顯示錯誤頁。"""
+    http_method_names = ['get', 'post', 'options']
+
+    def get(self, request, *args, **kwargs):
+        return redirect('/')

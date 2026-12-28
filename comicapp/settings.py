@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/3.2/ref/settings/
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import dj_database_url
@@ -72,6 +73,7 @@ INSTALLED_APPS = [
     'fontawesomefree',
     'crawl',
     'reader',
+    'axes',
 ]
 
 MIDDLEWARE = [
@@ -83,8 +85,14 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    # 網站只給自己用：所有頁面預設都要登入，新增頁面時不必另外設定。
+    # 要公開的 view 才加 @login_not_required。
+    'django.contrib.auth.middleware.LoginRequiredMiddleware',
+    'main.middleware.RenewLoginMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # 登入次數限制，官方要求放在最後
+    'axes.middleware.AxesMiddleware',
 ]
 
 ROOT_URLCONF = 'comicapp.urls'
@@ -170,6 +178,27 @@ AUTH_PASSWORD_VALIDATORS = [
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/'
+
+# 登入保留 90 天；RenewLoginMiddleware 會在造訪時重新計算，常用就不必一直登入
+SESSION_COOKIE_AGE = 90 * 24 * 60 * 60
+
+# 登入次數限制（網站與後台共用）：同一帳號連續錯 10 次鎖 15 分鐘。
+AUTHENTICATION_BACKENDS = [
+    'axes.backends.AxesStandaloneBackend',  # 要放第一個，才能在驗證密碼前擋下
+    'django.contrib.auth.backends.ModelBackend',
+]
+AXES_FAILURE_LIMIT = 10
+AXES_COOLOFF_TIME = timedelta(minutes=15)
+# 只看帳號，換 IP 或瀏覽器繼續猜也算在一起；Render 在代理後面，IP 也不可靠
+AXES_LOCKOUT_PARAMETERS = ['username']
+# W006 警告換 User-Agent 就能繞過；只看帳號時次數是合計的，繞不過（有測試）
+SILENCED_SYSTEM_CHECKS = ['axes.W006']
+AXES_RESET_ON_SUCCESS = True
+# 鎖定期間繼續猜不延長時間，否則別人能讓帳號一直鎖著
+AXES_RESET_COOL_OFF_ON_FAILURE_DURING_LOCKOUT = False
+AXES_LOCKOUT_TEMPLATE = 'login.html'
+AXES_DISABLE_ACCESS_LOG = True  # 只需要失敗次數，不留每次登入的紀錄
+AXES_ENABLE_ADMIN = False  # 改用 main/admin.py 裡有「解除鎖定」的版本
 
 
 # Internationalization

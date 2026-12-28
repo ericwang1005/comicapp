@@ -9,7 +9,9 @@
     <div class="login-panel">
         <h1>登入</h1>
         <p class="login-note">帳號由管理員建立，不開放註冊。</p>
-        {% if form.errors %}
+        {% if failure_limit %}
+        <p class="login-error" role="alert">登入失敗太多次，請 15 分鐘後再試。</p>
+        {% elif form.errors %}
         <p class="login-error" role="alert">{% for error in form.non_field_errors %}{{ error }}{% empty %}請輸入使用者名稱和密碼。{% endfor %}</p>
         {% endif %}
         <form class="login-form" method="post">

@@ -14,17 +14,17 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.contrib.auth import views as auth_views
 from django.urls import include, path
 from main import views
 urlpatterns = [
+    path('admin/logout/', views.LogoutView.as_view()),  # 後台的登出也要一致，須排在 admin/ 之前
     path('admin/', admin.site.urls),
     path('', views.index),
     path('home.html', views.home),
     path('books.html', views.books),
     path('favorite.html', views.favorite),
     path('login.html', views.LoginView.as_view(), name='login'),
-    path('logout/', auth_views.LogoutView.as_view(), name='logout'),
+    path('logout/', views.LogoutView.as_view(), name='logout'),
     path('search.html', views.search, name='search'),
     path('reader/', include('reader.urls')),
 ]
