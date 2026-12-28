@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -19,6 +20,8 @@ import crawl.crawler as crawling
 from main.models import Comic
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+# settings.py 會讀的環境變數；子行程測試要先清掉，結果才不受執行環境影響
+SETTINGS_ENV = ('DEBUG', 'SECRET_KEY', 'DATABASE_URL')
 
 
 class ProxiedHttpsClient(Client):
@@ -431,7 +434,7 @@ class SettingsSecurityTests(TestCase):
     )
 
     def run_probe(self, **env_overrides):
-        env = {k: v for k, v in os.environ.items() if k not in ('DEBUG', 'SECRET_KEY')}
+        env = {k: v for k, v in os.environ.items() if k not in SETTINGS_ENV}
         env.update(env_overrides)
         env['PYTHONDONTWRITEBYTECODE'] = '1'
         return subprocess.run([sys.executable, '-c', self.PROBE], cwd=BASE_DIR,
@@ -447,7 +450,7 @@ class SettingsSecurityTests(TestCase):
 
     def test_manage_check_fails_without_secret_key(self):
         """manage.py check 不讀 SECRET_KEY；只有 settings.py 在載入時就拒絕，check 才會失敗。"""
-        env = {k: v for k, v in os.environ.items() if k not in ('DEBUG', 'SECRET_KEY')}
+        env = {k: v for k, v in os.environ.items() if k not in SETTINGS_ENV}
         env['PYTHONDONTWRITEBYTECODE'] = '1'
         r = subprocess.run([sys.executable, 'manage.py', 'check'], cwd=BASE_DIR,
                            env=env, capture_output=True, text=True)
@@ -463,3 +466,79 @@ class SettingsSecurityTests(TestCase):
         r = self.run_probe(DEBUG='True')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.split(), ['True', 'False', 'False', 'False', 'True'])
+
+
+class DatabaseSettingsTests(TestCase):
+    """DATABASE_URL 決定用哪個資料庫。用子行程載入 settings，只看設定、不連線。"""
+
+    PROBE = (
+        'import json; from comicapp import settings; '
+        'print(json.dumps(settings.DATABASES["default"], default=str))'
+    )
+    URL = 'postgresql://eric:p%40ss@db.example.com/comic?sslmode=require&channel_binding=require'
+
+    def run_probe(self, **env_overrides):
+        env = {k: v for k, v in os.environ.items() if k not in SETTINGS_ENV}
+        env.update(env_overrides, DEBUG='True', PYTHONDONTWRITEBYTECODE='1')
+        return subprocess.run([sys.executable, '-c', self.PROBE], cwd=BASE_DIR,
+                              env=env, capture_output=True, text=True)
+
+    def test_defaults_to_sqlite(self):
+        for env in ({}, {'DATABASE_URL': ''}, {'DATABASE_URL': ' \n'}):
+            with self.subTest(env=env):
+                r = self.run_probe(**env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                db = json.loads(r.stdout)
+                self.assertEqual(db['ENGINE'], 'django.db.backends.sqlite3')
+                self.assertEqual(db['NAME'], str(BASE_DIR / 'db.sqlite3'))
+
+    def test_database_url_selects_postgres(self):
+        r = self.run_probe(DATABASE_URL=self.URL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        db = json.loads(r.stdout)
+        self.assertEqual(
+            [db[k] for k in ('ENGINE', 'NAME', 'USER', 'PASSWORD', 'HOST')],
+            ['django.db.backends.postgresql', 'comic', 'eric', 'p@ss', 'db.example.com'])
+        self.assertEqual(db['OPTIONS'], {
+            'sslmode': 'require', 'channel_binding': 'require', 'connect_timeout': 10})
+        self.assertEqual(db['CONN_MAX_AGE'], 60)
+        self.assertTrue(db['CONN_HEALTH_CHECKS'])
+        self.assertTrue(db['DISABLE_SERVER_SIDE_CURSORS'])
+
+    def test_options_in_url_are_not_overridden(self):
+        r = self.run_probe(DATABASE_URL='postgresql://eric:x@db.example.com/comic?sslmode=verify-full&connect_timeout=30')
+        options = json.loads(r.stdout)['OPTIONS']
+        self.assertEqual(options['sslmode'], 'verify-full')
+        self.assertEqual(int(options['connect_timeout']), 30)
+
+    def test_url_is_not_exposed_as_a_setting(self):
+        """大寫的模組變數會成為 Django 設定，除錯頁與 diffsettings 會把它原樣印出來。"""
+        env = {k: v for k, v in os.environ.items() if k not in SETTINGS_ENV}
+        env.update(DEBUG='True', DATABASE_URL=self.URL, PYTHONDONTWRITEBYTECODE='1')
+        r = subprocess.run(
+            [sys.executable, '-c', 'from comicapp import settings; '
+             'print({k: v for k, v in vars(settings).items() if k.isupper() and k != "DATABASES"})'],
+            cwd=BASE_DIR, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn('db.example.com', r.stdout)
+
+    def test_malformed_url_refuses_to_start_without_leaking_password(self):
+        """填錯時要直接失敗，不可默默退回 SQLite；錯誤訊息也不可印出密碼。"""
+        for url in (
+            'postgress://eric:hunter2@db.example.com/comic',
+            'eric:hunter2@db.example.com/comic',
+            'postgresql://eric:hunter2@db.example.com:abc/comic',
+            # 以下幾種函式庫會當成合法，把帳密當成資料庫名稱，之後 migrate 出錯時就印出來
+            'postgresql:/eric:hunter2@db.example.com/comic',
+            'postgresql:eric:hunter2@db.example.com/comic',
+            'postgresql:///eric:hunter2@db.example.com/comic',
+            'postgresql://postgresql://eric:hunter2@db.example.com/comic',
+            'postgresql://eric:123/hunter2@db.example.com/comic',
+            'postgresql://eric:hunter2@db.example.com/',
+            'sqlite://',
+        ):
+            with self.subTest(url=url):
+                r = self.run_probe(DATABASE_URL=url)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('DATABASE_URL 格式不正確', r.stderr)
+                self.assertNotIn('hunter2', r.stderr + r.stdout)

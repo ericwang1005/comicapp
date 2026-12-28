@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # Render 的 Build Command：./build.sh
-# Render 免費方案沒有持久磁碟，每次部署都是全新的檔案系統，
-# 所以靜態檔、資料表、首頁資料、管理員帳號都要在 build 階段重建。
+# Render 免費方案沒有持久磁碟，每次部署都是全新的檔案系統，所以靜態檔每次都要重建。
+# 資料庫由環境變數 DATABASE_URL 指定（Neon），資料會保留；下面的步驟重複執行也不會重複建立。
 set -o errexit
 set -o pipefail
 
 pip install -r requirements.txt
 
 python manage.py collectstatic --noinput
+
+database_url="${DATABASE_URL:-}"
+if [ -z "${database_url//[[:space:]]/}" ]; then
+    echo "WARNING: 沒有設定 DATABASE_URL，會用 SQLite；帳號與資料在重新部署或休眠後會消失。" >&2
+fi
 
 python manage.py migrate --noinput
 

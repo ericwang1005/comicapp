@@ -13,6 +13,9 @@ https://docs.djangoproject.com/en/3.2/ref/settings/
 import os
 from pathlib import Path
 
+import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -35,7 +38,6 @@ if not SECRET_KEY:
     if DEBUG:
         SECRET_KEY = _DEV_FALLBACK_SECRET_KEY
     else:
-        from django.core.exceptions import ImproperlyConfigured
         raise ImproperlyConfigured(
             '正式環境（DEBUG=False）必須設定環境變數 SECRET_KEY；'
             '本機開發請改用 DEBUG=True 啟動。')
@@ -109,12 +111,40 @@ WSGI_APPLICATION = 'comicapp.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/3.2/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# 有設環境變數 DATABASE_URL 就用它指定的 PostgreSQL（正式環境用 Neon），沒設就用本機 SQLite。
+# 連線字串含密碼，只放環境變數，不可寫進程式碼。
+# 變數名稱用小寫：大寫會成為 Django 設定，除錯頁會把整條連線字串印出來。
+_database_url = os.environ.get('DATABASE_URL', '').strip()
+if _database_url:
+    try:
+        _database = dj_database_url.parse(
+            _database_url,
+            conn_max_age=60,
+            # Neon 閒置幾分鐘會休眠並切斷連線，沿用舊連線前要先確認還活著
+            conn_health_checks=True,
+            # Neon 的 pooled 連線（PgBouncer）不支援跨交易的 server-side cursor
+            disable_server_side_cursors=True,
+        )
+        # 少打一條斜線之類的錯，函式庫會當成合法並把帳密塞進資料庫名稱，
+        # 之後連線出錯時密碼就會被印進 log，所以要在這裡擋下來
+        if (_database['ENGINE'] != 'django.db.backends.postgresql'
+                or not _database['HOST'] or not _database['USER'] or not _database['NAME']
+                or any(c in _database['NAME'] for c in '@:/')):
+            raise ValueError
+    except ValueError:
+        # from None：不印出原始例外，避免連線字串裡的密碼進到 log
+        raise ImproperlyConfigured(
+            'DATABASE_URL 格式不正確，應該像 postgresql://使用者:密碼@主機/資料庫?sslmode=require'
+        ) from None
+    _database.setdefault('OPTIONS', {}).setdefault('connect_timeout', 10)
+    DATABASES = {'default': _database}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
     }
-}
 
 
 # Password validation
