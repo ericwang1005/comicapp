@@ -11,4 +11,11 @@
     <ul class="comic-grid video-grid">
         {% for comic in videos %}{% include '_comic_card.html' %}{% endfor %}
     </ul>
+    <div class="page-head">
+        <h2>推薦</h2>
+        <p>同類型、官方免費</p>
+    </div>
+    <ul class="comic-grid video-grid">
+        {% for comic in recommended %}{% include '_comic_card.html' %}{% endfor %}
+    </ul>
 {% endblock %}

@@ -28,7 +28,7 @@ body{
     color: var(--ink);
     font: 1rem/1.6 "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
 }
-h1, p, ul{ margin: 0; }
+h1, h2, p, ul{ margin: 0; }
 a{ color: inherit; }
 button, input{ font: inherit; }
 :focus-visible{ outline: 3px solid var(--red); outline-offset: 2px; }
@@ -112,6 +112,7 @@ main:focus{ outline: none; }
     padding-block: 2rem 1.25rem;
 }
 .page-head h1{ font-size: clamp(1.625rem, 4vw, 2.25rem); font-weight: 800; line-height: 1.25; }
+.page-head h2{ font-size: 1.375rem; font-weight: 800; line-height: 1.25; }
 .page-head p{ color: var(--ink-soft); white-space: nowrap; }
 .page-head::after{
     content: "";
@@ -224,6 +225,7 @@ main:focus{ outline: none; }
 .tabs a:hover{ text-decoration: underline; text-underline-offset: .2em; }
 
 .video-grid{ grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
+.video-grid:has(+ .page-head), .video-grid:has(+ .notice){ padding-bottom: 1.5rem; }
 .video-grid .comic-cover{ aspect-ratio: 16 / 9; }
 .player{ display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 80vh; border: 3px solid var(--ink); background: #000; }
 .player-note{ margin-top: .5rem; color: var(--ink-soft); font-size: .875rem; }

@@ -25,31 +25,46 @@ def series_cards():
         seasons = {row[0] for row in rows}
         season = max(seasons)
         last = max(row[2] for row in rows if row[0] == season)
+        if 'like' in series:  # 推薦作品不會每日更新，不寫「更新至」
+            new_update = f'共 {len(seasons)} 季' if len(seasons) > 1 else episode_label(season, rows[0][1], last, False)
+        else:
+            # 多季的寫法要短，手機上的角標才放得下
+            new_update = f'第 {season} 季 {last} 集' if len(seasons) > 1 else f'更新至第 {last} 集'
         cards.append({
-            'slug': slug, 'title': series['title'], 'info': series['source'],
+            'slug': slug, 'title': series['title'], 'source': series['source'],
+            'info': series.get('why', series['source']), 'like': series.get('like'),
             'comic_url': series_url(slug), 'link': reverse('video:series', args=[slug]),
             'parts': [{'id': r[3], 'label': episode_label(*r[:3], show_season=len(seasons) > 1)} for r in rows],
             'img_url': f'https://i.ytimg.com/vi/{rows[0][3]}/hqdefault.jpg',
-            # 多季的寫法要短，手機上的角標才放得下
-            'new_update': f'第 {season} 季 {last} 集' if len(seasons) > 1 else f'更新至第 {last} 集',
+            'new_update': new_update,
         })
     return cards
 
 
-def video_list(request):
-    favorites = favorite_progress(request.user)
+def cards_with_progress(user):
+    favorites = favorite_progress(user)
     cards = series_cards()
     for card in cards:
         card['progress'] = favorites.get(card['comic_url'])
-    return render(request, 'video/list.html', {'videos': cards})
+    return cards
+
+
+def video_list(request):
+    cards = cards_with_progress(request.user)
+    return render(request, 'video/list.html', {
+        'videos': [c for c in cards if not c['like']], 'recommended': [c for c in cards if c['like']]})
 
 
 def series(request, slug):
-    card = next((c for c in series_cards() if c['slug'] == slug), None)
+    cards = cards_with_progress(request.user)
+    card = next((c for c in cards if c['slug'] == slug), None)
     if card is None:
         raise Http404('沒有這部影片')
     wanted = request.GET.get('v', card['parts'][0]['id'])
     current = next((p for p in card['parts'] if p['id'] == wanted), None)
     if current is None:
         raise Http404('沒有這一集')
-    return render(request, 'video/series.html', {'series': card, 'current': current})
+    # 同一類的排前面，不夠再用其他推薦補滿
+    group = card['like'] or slug
+    similar = sorted((c for c in cards if c['like'] and c is not card), key=lambda c: c['like'] != group)[:3]
+    return render(request, 'video/series.html', {'series': card, 'current': current, 'similar': similar})
