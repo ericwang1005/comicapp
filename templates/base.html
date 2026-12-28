@@ -19,7 +19,14 @@
                 <a href="/"{% if path == '/' %} aria-current="page"{% endif %}>首頁</a>
                 <a href="/books.html"{% if path == '/books.html' %} aria-current="page"{% endif %}>書庫</a>
                 <a href="/favorite.html"{% if path == '/favorite.html' %} aria-current="page"{% endif %}>收藏</a>
-                <a href="/login.html"{% if path == '/login.html' %} aria-current="page"{% endif %}>登入</a>
+                {% if user.is_authenticated %}
+                <form action="{% url 'logout' %}" method="post">
+                    {% csrf_token %}
+                    <button type="submit" title="目前登入：{{ user.get_username }}">登出</button>
+                </form>
+                {% else %}
+                <a href="{% url 'login' %}"{% if path == '/login.html' %} aria-current="page"{% endif %}>登入</a>
+                {% endif %}
                 {% endwith %}
             </nav>
             <form name="search" class="search" role="search" action="{% url 'search' %}" method="get">

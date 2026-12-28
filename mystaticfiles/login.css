@@ -7,6 +7,7 @@
 }
 .login-panel h1{ font-size: 1.625rem; font-weight: 800; }
 .login-note{ margin-top: .25rem; color: var(--ink-soft); }
+.login-error{ margin-top: 1rem; padding: .5rem .75rem; border-left: 4px solid var(--red); background: var(--paper); font-weight: 700; }
 .login-form{ display: grid; margin-top: 1.25rem; }
 .login-form label{ margin-bottom: .25rem; font-weight: 700; }
 .login-form input{ width: 100%; margin-bottom: 1rem; }
