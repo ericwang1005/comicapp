@@ -44,8 +44,10 @@ class Command(BaseCommand):
         episode = {'series': series, 'season': season, 'first': first, 'last': last}
         if Video.objects.filter(youtube_id=youtube_id).update(**episode):
             return False
-        # 官方常把同一集上傳兩次，有一支能看就好
-        if parsed in self.built_in.values() or self.visible.filter(**episode).exists():
+        # 同一集常有兩個版本，也會同時有單集與合集；集數都已經看得到就不再收
+        available = [part[2:] for part in self.built_in.values() if part[:2] == (series, season)]
+        available += self.visible.filter(series=series, season=season).values_list('first', 'last')
+        if all(any(a <= ep <= b for a, b in available) for ep in range(first, last + 1)):
             return False
         if not is_free(youtube_id):
             return False

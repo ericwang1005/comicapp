@@ -223,6 +223,19 @@ class FetchVideosTests(TestCase):
         Video.objects.update(hidden=True)
         self.assertEqual(len(self.fetch(mock_get, videos)), 2)
 
+    def test_episodes_already_available_are_not_added_again(self, mock_get, mock_sleep):
+        """單集跟合集互相涵蓋時，選集不要出現重複的集數。"""
+        # 內建已有 161–170 合集；跨兩段內建的 155–165 也都看得到
+        videos = channel_page((self.EP171, '《仙逆》EP 165 | 腾讯'), (self.EP172, '《仙逆》EP155-165 合集 | 腾讯'))
+        self.assertEqual(self.fetch(mock_get, videos), [])
+        for ep in (171, 172):
+            Video.objects.create(series='xian-ni', season=1, first=ep, last=ep, youtube_id=f'old{ep}')
+        videos = channel_page((self.EP171, '《仙逆》EP171-172 合集 | 腾讯'))
+        self.assertEqual(len(self.fetch(mock_get, videos)), 2)
+        # 有還沒收錄的集數就要收
+        videos = channel_page((self.EP171, '《仙逆》EP171-173 合集 | 腾讯'))
+        self.assertIn((self.EP171, 171), self.fetch(mock_get, videos))
+
     def test_unreadable_channel_page_changes_nothing(self, mock_get, mock_sleep):
         Video.objects.create(series='xian-ni', season=1, first=171, last=171, youtube_id=self.EP171)
         good = channel_page((self.EP172, '《仙逆》EP 172 | 腾讯'))
