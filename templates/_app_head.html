@@ -1,0 +1,7 @@
+{% load static %}{# 加到手機主畫面：iPhone 用 apple-touch-icon 當圖示，其餘看 manifest #}
+    <link rel="manifest" href="{% static 'app.webmanifest' %}">
+    <link rel="apple-touch-icon" href="{% static 'app-icon-180.png' %}">
+    <link rel="shortcut icon" href="{% static 'flash.png' %}">
+    <meta name="apple-mobile-web-app-title" content="Comic App">
+    <meta name="theme-color" content="#f7fafb" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1f2937" media="(prefers-color-scheme: dark)">

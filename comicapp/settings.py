@@ -234,6 +234,8 @@ STATICFILES_DIRS = [
 
 # collectstatic 的輸出目錄（Render build 時產生，不進 git）；WhiteNoise 從這裡供應檔案。
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+# WhiteNoise 不認得這個副檔名，會當成一般下載檔
+WHITENOISE_MIMETYPES = {'.webmanifest': 'application/manifest+json'}
 
 # 用 CompressedStaticFilesStorage（只壓縮、不加 hash），不用 CompressedManifest...：
 # Manifest 版在沒有先跑 collectstatic 的環境（如本機直接跑 manage.py test）會讓所有

@@ -3,11 +3,14 @@
 <html lang="zh-Hant">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    {# 主畫面開啟時頁面延伸到狀態列底下，底色在 main.css #}
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    {% include '_app_head.html' %}
     <title>{% block title %}Comic App{% endblock %}</title>
     <link rel="stylesheet" href="{% static 'main.css' %}">
     {% block extra_css %}{% endblock %}
-    <link rel="shortcut icon" href="{% static 'flash.png' %}">
 </head>
 <body>
     <a class="skip-link" href="#content">跳到主要內容</a>

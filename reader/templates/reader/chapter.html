@@ -4,10 +4,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% include '_app_head.html' %}
     <title>{{ title }} - Comic App</title>
     <link rel="stylesheet" href="{% static 'main.css' %}">
     <link rel="stylesheet" href="{% static 'reader/reader.css' %}">
-    <link rel="shortcut icon" href="{% static 'flash.png' %}">
 </head>
 <body class="reader" data-mode="scroll">
     <header class="reader-bar reader-bar-top">
