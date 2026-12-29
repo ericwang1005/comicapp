@@ -7,7 +7,8 @@ from main.models import Comic
 
 @admin.register(Comic)
 class ComicAdmin(admin.ModelAdmin):
-    list_display = ('title', 'new_update', 'fetched_at')
+    list_display = ('title', 'new_update', 'status', 'fetched_at')
+    list_filter = ('status',)
     search_fields = ('title',)
 
 
