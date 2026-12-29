@@ -24,9 +24,20 @@
 [hidden]{ display: none !important; }
 body{
     margin: 0;
+    /* 頁面會延伸到 iPhone 的狀態列與瀏海底下，內容要避開 */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: var(--paper);
     color: var(--ink);
     font: 1rem/1.6 "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+/* 狀態列的底色：往下捲時，時間和電量才不會跟封面疊在一起。iOS 在這裡可能固定用白字，所以深淺色模式都用深底 */
+body:not(.reader)::before{
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 2;
+    height: env(safe-area-inset-top);
+    background: #17202e;
 }
 h1, h2, p, ul{ margin: 0; }
 a{ color: inherit; }
@@ -241,8 +252,8 @@ main:focus{ outline: none; }
 
 .to-top{
     position: fixed;
-    right: 1rem;
-    bottom: 1rem;
+    right: calc(1rem + env(safe-area-inset-right));
+    bottom: calc(1rem + env(safe-area-inset-bottom));
     display: grid;
     place-items: center;
     width: 3rem;
