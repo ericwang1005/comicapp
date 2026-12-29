@@ -2,7 +2,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 import crawl.crawler as crawling
-from main.models import Comic
+from main.models import Comic, Favorite
 
 # 平常 105 部只有 1 部沒有章節；來源網站因語言藏起章節時約 17%
 MAX_NEW_EMPTY_RATIO = 0.1
@@ -35,7 +35,30 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS(
             f'完成：新增 {created} 部、更新 {updated} 部漫畫'))
+        self.update_favorites()
         self.update_statuses()
+
+    def update_favorites(self):
+        """收藏的漫畫有新話就標示，點開後才取消。"""
+        favorites = Favorite.objects.filter(url__startswith=crawling.BASE_URL + '/')
+        urls = list(favorites.order_by('url').values_list('url', flat=True).distinct())
+        chapters = crawling.latest_chapters(urls)
+        for favorite in favorites.filter(url__in=chapters):
+            number, name = chapters[favorite.url]
+            name = name[:255]
+            # 每台主機看到的章節可能因地區而不同，編號變大才算新的，免得來回誤報
+            if favorite.latest_id is not None and number <= favorite.latest_id:
+                continue
+            changes = {'latest': name, 'latest_id': number}
+            # 第一次檢查只記錄；同一話重新上架也不算更新
+            if favorite.latest_id is not None and name != favorite.latest:
+                changes['has_update'] = True
+            # 用 update 而不是 save：同時被取消的收藏才不會又寫回來
+            Favorite.objects.filter(pk=favorite.pk).update(**changes)
+        if urls and not chapters:
+            self.stderr.write('WARNING: 收藏的漫畫全部無法確認最新話，可能是來源網站擋住這台主機或改版')
+        self.stdout.write(f'檢查收藏：{len(urls)} 部、有更新 {favorites.filter(has_update=True).count()} 部、'
+                          f'這次無法確認 {len(urls) - len(chapters)} 部')
 
     def update_statuses(self):
         """清單已經存好才檢查：檢查較慢，中途失敗也不影響更新。

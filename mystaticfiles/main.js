@@ -70,3 +70,13 @@ document.addEventListener('submit', async function(event){
         form.querySelector('.favorite-label').textContent = removed ? '加入收藏' : '取消收藏';
     }
 });
+
+// 點開有更新的收藏後，伺服器會取消標示；在新分頁開啟或按上一頁回來時，這一頁也要一致
+function clearNewMark(event){
+    const link = event.target.closest('.comic-link');
+    if (!link || event.button > 1) return;  // 右鍵只是打開選單
+    const mark = link.parentElement.querySelector('.comic-new');
+    if (mark) mark.remove();
+}
+document.addEventListener('click', clearNewMark);
+document.addEventListener('auxclick', clearNewMark);
