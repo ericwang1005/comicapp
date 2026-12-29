@@ -2,9 +2,10 @@ from urllib.parse import urljoin, urlsplit
 
 from django.contrib.auth import views as auth_views
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 import crawl.crawler as crawling
 from main.forms import FavoriteForm, ProgressForm
 from main.models import Comic
@@ -32,6 +33,7 @@ def books(request):
     return render(request, 'books.html')
 
 
+@never_cache  # 看完漫畫按上一頁回來，才不會還顯示「有更新」
 def favorite(request):
     from video.views import series_cards  # 避免互相 import
 
@@ -41,11 +43,22 @@ def favorite(request):
     for item in favorites:
         video = videos.get(item.url)
         item.is_video = video is not None
-        item.link = video['link'] if video else item.url
+        if item.has_update:
+            item.link = reverse('open_favorite', args=[item.pk])
+        else:
+            item.link = video['link'] if video else item.url
         comic = comics.get(item.url)
-        item.new_update = video['new_update'] if video else comic.new_update if comic else ''
+        item.new_update = video['new_update'] if video else item.latest or (comic.new_update if comic else '')
         item.note = comic.note if comic else ''
+    favorites.sort(key=lambda item: not item.has_update)  # 有更新的在前，其餘順序不變
     return render(request, 'favorite.html', {'favorites': favorites})
+
+
+def open_favorite(request, pk):
+    """點開有更新的收藏：取消標示，再前往作品。"""
+    item = get_object_or_404(request.user.favorites, pk=pk)
+    request.user.favorites.filter(pk=pk).update(has_update=False)
+    return HttpResponseRedirect(item.url)
 
 
 def change_favorite(request):

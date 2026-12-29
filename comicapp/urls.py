@@ -24,6 +24,7 @@ urlpatterns = [
     path('books.html', views.books),
     path('favorite.html', views.favorite, name='favorite'),
     path('favorite/', views.change_favorite, name='change_favorite'),
+    path('favorite/<int:pk>/open/', views.open_favorite, name='open_favorite'),
     path('login.html', views.LoginView.as_view(), name='login'),
     path('logout/', views.LogoutView.as_view(), name='logout'),
     path('search.html', views.search, name='search'),

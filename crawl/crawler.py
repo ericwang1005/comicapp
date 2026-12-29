@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlsplit
@@ -20,6 +21,7 @@ LIST_PAGES = 5  # 一頁 21 部
 CHAPTER_HEADERS = {**HEADERS, 'Accept-Language': 'zh-TW,zh;q=0.9'}
 CHECK_WORKERS = 4
 CHECK_SECONDS = 180  # build.sh 只給整個指令 300 秒；平常 105 部約 30 秒
+FAVORITE_SECONDS = 40
 
 
 def fetch_items(url, list_class, params=None):
@@ -107,16 +109,22 @@ def fetch_page(url):
     return resp.text
 
 
+def find_latest(url):
+    """作品頁上最新話的 <a>；沒有章節是 None，看不出來就丟例外。"""
+    soup = BeautifulSoup(fetch_page(url), 'lxml')
+    if soup.find(class_='detail-main-info-title') is None:
+        raise ValueError('不是作品頁')  # 驗證頁或改版，不能當成沒有章節
+    latest = soup.find('a', class_='detail-list-title-2')
+    if latest is None and soup.find('a', class_='chapteritem'):
+        raise ValueError('有章節但找不到最新話')
+    return latest
+
+
 def comic_status(url):
     """'ok'、'paid'（最新話要付費）、'empty'（沒有章節）；看不出來就回傳 None。"""
     try:
-        soup = BeautifulSoup(fetch_page(url), 'lxml')
-        if soup.find(class_='detail-main-info-title') is None:
-            raise ValueError('不是作品頁')  # 驗證頁或改版，不能當成沒有章節
-        latest = soup.find('a', class_='detail-list-title-2')
+        latest = find_latest(url)
         if latest is None:
-            if soup.find('a', class_='chapteritem'):
-                raise ValueError('有章節但找不到最新話')
             return 'empty'
         # 清單上的鎖頭不是每部都有，要打開最新話才知道
         chapter = fetch_page(urljoin(BASE_URL, latest['href']))
@@ -130,13 +138,37 @@ def comic_status(url):
         return None
 
 
-def comic_statuses(urls):
-    """{網址: 狀態}，不含無法確認的。來源網站太慢時，時間到就不再檢查剩下的。"""
-    deadline = time.monotonic() + CHECK_SECONDS
+def latest_chapter(url):
+    """最新話的（編號, 名稱）；沒有章節或看不出來就回傳 None。編號越大越晚上架。"""
+    try:
+        latest = find_latest(url)
+        if latest is None:
+            return None
+        number = re.match(r'/m(\d+)/', urlsplit(latest['href']).path)
+        name = latest.text.strip()
+        if not number or not name:
+            raise ValueError('看不懂最新話的網址或名稱')
+        return int(number[1]), name
+    except (requests.RequestException, KeyError, ValueError) as e:
+        logger.warning('無法確認最新話 %s：%s', url, e)
+        return None
 
-    def check(url):
-        return comic_status(url) if time.monotonic() < deadline else None
+
+def check_all(check, urls, seconds):
+    """{網址: 結果}，不含無法確認的。來源網站太慢時，時間到就不再檢查剩下的。"""
+    deadline = time.monotonic() + seconds
+
+    def check_in_time(url):
+        return check(url) if time.monotonic() < deadline else None
 
     with ThreadPoolExecutor(CHECK_WORKERS) as pool:
-        statuses = dict(zip(urls, pool.map(check, urls)))
-    return {url: status for url, status in statuses.items() if status}
+        results = dict(zip(urls, pool.map(check_in_time, urls)))
+    return {url: result for url, result in results.items() if result}
+
+
+def comic_statuses(urls):
+    return check_all(comic_status, urls, CHECK_SECONDS)
+
+
+def latest_chapters(urls):
+    return check_all(latest_chapter, urls, FAVORITE_SECONDS)

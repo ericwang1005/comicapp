@@ -38,6 +38,10 @@ class Favorite(models.Model):
     title = models.CharField(max_length=255)
     img_url = models.URLField(max_length=500, blank=True)
     progress = models.CharField('看到哪裡', max_length=50, blank=True)
+    # 以下由 fetch_comics 每天更新，只有漫畫才有
+    latest = models.CharField('最新話', max_length=255, blank=True)
+    latest_id = models.PositiveBigIntegerField('最新話編號', null=True, blank=True)
+    has_update = models.BooleanField('有更新', default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
