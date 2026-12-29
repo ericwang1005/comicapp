@@ -6,6 +6,7 @@
         </span>
         <span class="comic-title">{{ comic.title }}</span>
     </a>
+    {% if comic.note %}<p class="comic-note">{{ comic.note }}</p>{% endif %}
     {% if comic.info %}<p class="comic-info">{{ comic.info }}</p>{% endif %}
     <form class="favorite-form" action="{% url 'change_favorite' %}" method="post">
         {% csrf_token %}

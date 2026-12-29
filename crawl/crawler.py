@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlsplit
 
 import requests
@@ -15,6 +16,10 @@ HEADERS = {
 TIMEOUT = (5, 10)  # 連線、讀取的秒數上限，避免卡住整個 worker
 SEARCH_CACHE_SECONDS = 10 * 60
 LIST_PAGES = 5  # 一頁 21 部
+# 沒帶語言或簡體中文優先時，來源網站會藏起部分作品的章節
+CHAPTER_HEADERS = {**HEADERS, 'Accept-Language': 'zh-TW,zh;q=0.9'}
+CHECK_WORKERS = 4
+CHECK_SECONDS = 180  # build.sh 只給整個指令 300 秒；平常 105 部約 30 秒
 
 
 def fetch_items(url, list_class, params=None):
@@ -92,3 +97,46 @@ def quick_pick_comic(pages=LIST_PAGES):
         for data in parse_items(items, parse_list_item):
             datas.setdefault(data[2], data)  # 換頁途中排序變動，同一部可能出現兩次
     return list(datas.values())
+
+
+def fetch_page(url):
+    time.sleep(0.3)  # 不要連續打來源網站
+    resp = requests.get(url, headers=CHAPTER_HEADERS, timeout=TIMEOUT)
+    resp.raise_for_status()
+    resp.encoding = 'utf-8'
+    return resp.text
+
+
+def comic_status(url):
+    """'ok'、'paid'（最新話要付費）、'empty'（沒有章節）；看不出來就回傳 None。"""
+    try:
+        soup = BeautifulSoup(fetch_page(url), 'lxml')
+        if soup.find(class_='detail-main-info-title') is None:
+            raise ValueError('不是作品頁')  # 驗證頁或改版，不能當成沒有章節
+        latest = soup.find('a', class_='detail-list-title-2')
+        if latest is None:
+            if soup.find('a', class_='chapteritem'):
+                raise ValueError('有章節但找不到最新話')
+            return 'empty'
+        # 清單上的鎖頭不是每部都有，要打開最新話才知道
+        chapter = fetch_page(urljoin(BASE_URL, latest['href']))
+        if 'newImgs' in chapter:  # 閱讀頁的圖片清單
+            return 'ok'
+        if '需付费' in chapter:
+            return 'paid'
+        raise ValueError('看不出最新話能不能看')
+    except (requests.RequestException, KeyError, ValueError) as e:
+        logger.warning('無法確認 %s：%s', url, e)
+        return None
+
+
+def comic_statuses(urls):
+    """{網址: 狀態}，不含無法確認的。來源網站太慢時，時間到就不再檢查剩下的。"""
+    deadline = time.monotonic() + CHECK_SECONDS
+
+    def check(url):
+        return comic_status(url) if time.monotonic() < deadline else None
+
+    with ThreadPoolExecutor(CHECK_WORKERS) as pool:
+        statuses = dict(zip(urls, pool.map(check, urls)))
+    return {url: status for url, status in statuses.items() if status}

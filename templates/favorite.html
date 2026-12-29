@@ -18,6 +18,7 @@
                 </span>
                 <span class="comic-title">{{ item.title }}</span>
             </a>
+            {% if item.note %}<p class="comic-note">{{ item.note }}</p>{% endif %}
             <form class="progress-form" action="{% url 'change_favorite' %}" method="post">
                 {% csrf_token %}
                 <input type="hidden" name="op" value="progress">

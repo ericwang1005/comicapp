@@ -5,10 +5,17 @@ from django.db import models
 class Comic(models.Model):
     """首頁推薦漫畫。由 `python manage.py fetch_comics` 爬取後寫入，
     index view 直接讀本表，避免每次請求都去爬來源網站。"""
+
+    class Status(models.TextChoices):
+        OK = 'ok', '可以看'
+        PAID = 'paid', '最新話需付費'
+        EMPTY = 'empty', '來源已沒有章節'
+
     title = models.CharField(max_length=255)
     new_update = models.CharField(max_length=255, blank=True)
     comic_url = models.URLField(max_length=500, unique=True)
     img_url = models.URLField(max_length=500, blank=True)
+    status = models.CharField('能不能看', max_length=10, choices=Status, default=Status.OK)
     fetched_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -16,6 +23,11 @@ class Comic(models.Model):
 
     def __str__(self):
         return self.title
+
+    @property
+    def note(self):
+        """卡片上的提醒；可以看的不用提醒。"""
+        return '' if self.status == self.Status.OK else self.get_status_display()
 
 
 class Favorite(models.Model):

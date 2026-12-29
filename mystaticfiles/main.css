@@ -164,6 +164,7 @@ main:focus{ outline: none; }
 }
 .comic-title{ margin-top: .5rem; font-weight: 700; line-height: 1.4; }
 .comic-info{ margin-top: .25rem; color: var(--ink-soft); font-size: .875rem; line-height: 1.5; }
+.comic-note{ margin-top: .25rem; font-size: .875rem; font-weight: 700; }
 .comic-link:hover .comic-cover, .comic-link:focus-visible .comic-cover{ border-color: var(--red); }
 .comic-link:hover .comic-title{ text-decoration: underline; text-underline-offset: .2em; }
 

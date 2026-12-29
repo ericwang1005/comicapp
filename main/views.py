@@ -17,7 +17,7 @@ def favorite_progress(user):
 
 
 def index(request):
-    comics = list(Comic.objects.all())
+    comics = list(Comic.objects.exclude(status=Comic.Status.EMPTY))
     favorites = favorite_progress(request.user)
     for comic in comics:
         comic.progress = favorites.get(comic.comic_url)
@@ -36,14 +36,15 @@ def favorite(request):
     from video.views import series_cards  # 避免互相 import
 
     favorites = list(request.user.favorites.all())
-    updates = dict(Comic.objects.filter(comic_url__in=[f.url for f in favorites])
-                   .values_list('comic_url', 'new_update'))
+    comics = {c.comic_url: c for c in Comic.objects.filter(comic_url__in=[f.url for f in favorites])}
     videos = {card['comic_url']: card for card in series_cards()}
     for item in favorites:
         video = videos.get(item.url)
         item.is_video = video is not None
         item.link = video['link'] if video else item.url
-        item.new_update = video['new_update'] if video else updates.get(item.url, '')
+        comic = comics.get(item.url)
+        item.new_update = video['new_update'] if video else comic.new_update if comic else ''
+        item.note = comic.note if comic else ''
     return render(request, 'favorite.html', {'favorites': favorites})
 
 

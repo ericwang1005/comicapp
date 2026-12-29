@@ -217,7 +217,13 @@ class SearchCrawlerTests(TestCase):
 @patch('crawl.crawler.time.sleep')
 @patch('crawl.crawler.requests.get')
 class FetchComicsTests(TestCase):
-    """fetch_comics：逐頁抓清單寫進資料庫。"""
+    """fetch_comics：逐頁抓清單寫進資料庫。章節檢查另外測，這裡不連網。"""
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch('crawl.crawler.comic_statuses', return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def page(self, *items):
         return fake_response(f'<ul class="manga-list-2">{"".join(items)}</ul>')
@@ -274,6 +280,149 @@ class FetchComicsTests(TestCase):
             with self.assertRaises(ZeroDivisionError):
                 self.run_command()
         self.assertEqual(Comic.objects.count(), 0)
+
+
+def detail_page(latest='/m9/', items='<li><a class="chapteritem" href="/m1/">第1話</a></li>'):
+    title = f'<a class="detail-list-title-2" href="{latest}">第9話</a>' if latest else ''
+    return f'<p class="detail-main-info-title">漫畫</p>{title}<ul>{items}</ul>'
+
+
+@patch('crawl.crawler.time.sleep')
+@patch('crawl.crawler.requests.get')
+class ComicStatusTests(TestCase):
+    """comic_status：看作品頁與最新話，判斷能不能看。"""
+
+    URL = 'https://www.manhuaren.com/manhua-1/'
+
+    def test_status_from_pages(self, mock_get, mock_sleep):
+        for expected, pages in [
+            ('ok', [detail_page(), 'var newImgs=[]']),
+            ('paid', [detail_page(), '<p>需付费后阅读</p>']),
+            ('empty', [detail_page(latest='', items='')]),
+            # 以下都不能當成沒有章節，否則會誤藏
+            (None, ['<p>請完成驗證</p>']),
+            (None, [detail_page(latest='')]),
+            (None, [detail_page(), '<p>不認得的頁面</p>']),
+        ]:
+            with self.subTest(expected=expected, pages=pages):
+                mock_get.reset_mock()
+                mock_get.side_effect = [fake_response(p) for p in pages]
+                self.assertEqual(crawling.comic_status(self.URL), expected)
+                self.assertEqual([c.args[0] for c in mock_get.call_args_list],
+                                 [self.URL, 'https://www.manhuaren.com/m9/'][:len(pages)])
+                for call in mock_get.call_args_list:
+                    self.assertTrue(call.kwargs['headers']['Accept-Language'].startswith('zh-TW'))
+                    self.assertTrue(call.kwargs['timeout'])
+
+    def test_connection_or_http_error_is_unknown(self, mock_get, mock_sleep):
+        broken = fake_response(detail_page(latest='', items=''))
+        broken.raise_for_status.side_effect = requests.HTTPError('503')
+        for effect in (requests.ConnectionError('連不上'), [broken]):
+            with self.subTest(effect=effect):
+                mock_get.side_effect = effect
+                self.assertIsNone(crawling.comic_status(self.URL))
+
+    def test_unknown_is_left_out(self, mock_get, mock_sleep):
+        with patch('crawl.crawler.comic_status', side_effect={'a': 'ok', 'b': None, 'c': 'empty'}.get):
+            self.assertEqual(crawling.comic_statuses(['a', 'b', 'c']), {'a': 'ok', 'c': 'empty'})
+
+    def test_stops_when_time_is_up(self, mock_get, mock_sleep):
+        with patch('crawl.crawler.CHECK_SECONDS', 0), patch('crawl.crawler.comic_status') as check:
+            self.assertEqual(crawling.comic_statuses(['a', 'b']), {})
+        check.assert_not_called()
+
+
+class UpdateStatusTests(TestCase):
+    """fetch_comics 存好清單後，依檢查結果更新 status。"""
+
+    def run_command(self, statuses, count=20):
+        rows = [[str(i), '第1話', f'https://example.com/{i}/', ''] for i in range(count)]
+        out, err = StringIO(), StringIO()
+        with patch('crawl.crawler.quick_pick_comic', return_value=rows), \
+                patch('crawl.crawler.comic_statuses',
+                      return_value={f'https://example.com/{i}/': s for i, s in statuses.items()}) as check:
+            call_command('fetch_comics', stdout=out, stderr=err)
+        self.checked_urls = check.call_args.args[0]
+        return out.getvalue(), err.getvalue()
+
+    def status(self, *titles):
+        return [Comic.objects.get(title=t).status for t in titles]
+
+    def test_saves_status_and_keeps_old_one_when_unknown(self):
+        out, err = self.run_command({0: 'empty', 1: 'paid', 2: 'ok'})
+        self.assertEqual(self.status('0', '1', '2', '3'), ['empty', 'paid', 'ok', 'ok'])
+        self.assertIn('隱藏 1 部、最新話需付費 1 部、這次無法確認 17 部', out)
+        self.assertEqual(err, '')
+        self.run_command({0: 'ok'})  # 0 恢復了；1 這次無法確認
+        self.assertEqual(self.status('0', '1'), ['ok', 'paid'])
+
+    def test_too_many_empty_is_not_trusted(self):
+        self.run_command({0: 'empty', 1: 'empty'})
+        self.assertEqual(self.status('0', '1'), ['empty', 'empty'])  # 剛好 10% 還可以相信
+        out, err = self.run_command({**{i: 'empty' for i in range(5, 8)}, 9: 'paid'})
+        self.assertEqual(self.status('0', '5', '6', '7', '9'), ['empty', 'ok', 'ok', 'ok', 'paid'])
+        self.assertIn('WARNING', err)
+        self.assertIn('隱藏 2 部、最新話需付費 1 部、這次無法確認 16 部', out)
+
+    def test_already_hidden_comics_do_not_count_as_new(self):
+        self.run_command({0: 'empty', 1: 'empty'})
+        _, err = self.run_command({i: 'empty' for i in range(4)})
+        self.assertEqual(self.status('0', '1', '2', '3'), ['empty'] * 4)
+        self.assertEqual(err, '')
+
+    def test_one_empty_is_trusted_in_a_short_list(self):
+        self.run_command({0: 'empty'}, count=5)
+        self.assertEqual(self.status('0'), ['empty'])
+
+    def test_comics_no_longer_listed_are_still_checked(self):
+        for title, status in (('舊1', 'ok'), ('舊2', 'empty')):
+            Comic.objects.create(title=title, comic_url=f'https://example.com/{title}/', status=status)
+        self.run_command({'舊1': 'empty', '舊2': 'ok'})
+        self.assertEqual(self.status('舊1', '舊2'), ['empty', 'ok'])
+        urls = self.checked_urls
+        self.assertEqual(len(urls), 22)
+        self.assertEqual(set(urls[-2:]), {'https://example.com/舊1/', 'https://example.com/舊2/'})
+
+    def test_order_does_not_change(self):
+        self.run_command({})
+        before = list(Comic.objects.values_list('title', 'fetched_at'))
+        with patch('crawl.crawler.comic_statuses', return_value={'https://example.com/5/': 'paid'}):
+            from main.management.commands.fetch_comics import Command
+            Command(stdout=StringIO()).update_statuses()
+        self.assertEqual(list(Comic.objects.values_list('title', 'fetched_at')), before)
+
+    def test_list_is_saved_even_if_check_crashes(self):
+        with patch('crawl.crawler.quick_pick_comic', return_value=[['a', '第1話', 'https://example.com/a/', '']]), \
+                patch('crawl.crawler.comic_statuses', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                call_command('fetch_comics', stdout=StringIO())
+        self.assertEqual(Comic.objects.count(), 1)
+
+
+class StatusDisplayTests(LoggedInTestCase):
+    def setUp(self):
+        super().setUp()
+        for status in Comic.Status:
+            comic = Comic.objects.create(title=f'作品-{status}', new_update='第1話', status=status,
+                                         comic_url=f'https://example.com/{status}/')
+            get_user_model().objects.get(username='reader').favorites.create(url=comic.comic_url, title=comic.title)
+
+    def test_index_hides_empty_and_marks_paid(self):
+        resp = self.client.get('/')
+        self.assertContains(resp, '作品-ok')
+        self.assertContains(resp, '作品-paid')
+        self.assertNotContains(resp, '作品-empty')
+        self.assertContains(resp, '共 2 部')
+        self.assertContains(resp, 'class="comic-note"', count=1)
+        self.assertContains(resp, '最新話需付費', count=1)
+
+    def test_favorites_keep_everything_with_notes(self):
+        resp = self.client.get('/favorite.html')
+        for text in ('作品-ok', '作品-paid', '作品-empty'):
+            self.assertContains(resp, text)
+        self.assertContains(resp, 'class="comic-note"', count=2)
+        self.assertContains(resp, '最新話需付費', count=1)
+        self.assertContains(resp, '來源已沒有章節', count=1)
 
 
 class NormalizeComicUrlMigrationTests(TransactionTestCase):
