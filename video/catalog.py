@@ -1,7 +1,10 @@
 """影片目錄：只收官方頻道、不用登入就能看完整版的影片。
 
 parts 是（季, 第幾集, 到第幾集, YouTube 影片編號），2026-12-25 逐支確認過可以免費播放。
-之後的新集數由 `python manage.py fetch_videos` 補進資料庫。"""
+之後的新集數由 `python manage.py fetch_videos` 補進資料庫。
+
+有 like 的是推薦作品：like 是對應哪一部主要在看的作品，why 是推薦理由。
+推薦作品的 titles 是空的，所以不會每日更新，只有這裡列的集數（2026-12-28 逐支確認）。"""
 import re
 import unicodedata
 
@@ -59,6 +62,77 @@ SERIES = {
             (1, 112, 112, '2WxT5V_qes4'),
             (1, 113, 113, 'xSHHrCcPSOQ'),
         ],
+    },
+    'yi-nian-yong-heng': {
+        'title': '一念永恆', 'source': '騰訊視頻動漫', 'titles': [],
+        'like': 'xian-ni', 'why': '跟《仙逆》同作者',
+        # 官方集數跨季連續編號，所以不分季
+        'parts': [
+            (1, 1, 10, 'Hfa0l1438qA'),
+            (1, 11, 20, 'gqonnTlpKkY'),
+            (1, 21, 30, 'm_IBfPKWqpQ'),
+            (1, 31, 40, 'nBq9-ZYh5PQ'),
+            (1, 41, 50, 'nnOTVBzdSxk'),
+            (1, 51, 60, 'QGixn0GTfT8'),
+            (1, 61, 70, '7OatcxNvEhk'),
+            (1, 71, 80, 'xceduMx8mqQ'),
+            (1, 81, 90, 'WlH8s7Cq9BE'),
+            (1, 91, 106, 'vtSueu_uX8U'),
+            (1, 107, 120, 'XSKe5YnnT_A'),
+            (1, 121, 130, 'O3IJCgk9FuA'),
+            (1, 131, 140, '08JzpyfKRj8'),
+            (1, 141, 148, 'yBR68WrKSy8'),
+            (1, 149, 155, 'Pw-x_F2HnLk'),
+            (1, 151, 160, 'RMjTqzXLlPE'),
+            (1, 161, 165, 'k3ZSGiMkfaE'),
+        ],
+    },
+    'fan-ren': {
+        'title': '凡人修仙傳', 'source': 'Bilibili 動畫', 'titles': [],
+        'like': 'xian-ni', 'why': '跟《仙逆》一樣從凡人一步步修仙',
+        'parts': [
+            (1, 1, 46, 'zZbEfIbCe7U'),
+            (1, 47, 60, 'sgP2CZgyIko'),
+            (1, 61, 72, 'vz37lgSomqI'),
+            (1, 73, 124, 'kJQosKCGiGA'),
+            (1, 125, 152, '-MjGsQC3mlk'),
+            (1, 153, 176, 'DUa62v04CQI'),
+            (1, 177, 187, 'diZa1vGtwYk'),
+        ],
+    },
+    'zhu-xian': {
+        'title': '誅仙', 'source': '騰訊視頻動漫', 'titles': [],
+        'like': 'xian-ni', 'why': '跟《仙逆》一樣是仙俠，三季完整',
+        # 官方集數跨季連續編號，所以不分季
+        'parts': [
+            (1, 1, 26, 'papFkdpSMSo'),
+            (1, 27, 52, '7JFmpQomVFg'),
+            (1, 53, 78, 'Oj9wB5UhDwU'),
+        ],
+    },
+    'tun-shi-xing-kong': {
+        'title': '吞噬星空', 'source': '騰訊視頻動漫', 'titles': [],
+        'like': 'cang-yuan-tu', 'why': '跟《滄元圖》同作者',
+        'parts': [
+            (1, 1, 170, 'MrCmUHxifMw'),
+            (1, 171, 180, 'LJfabkdZdvY'),
+            (1, 181, 190, '-mHyoo4Q4-g'),
+            (1, 191, 200, 'AAl5g-yzIVA'),
+            (1, 201, 210, 'ba2gO2vldTs'),
+        ],
+    },
+    'jian-lai': {
+        'title': '劍來', 'source': '騰訊視頻動漫', 'titles': [],
+        'like': 'mu-shen-ji', 'why': '跟《牧神記》一樣是少年離鄉闖蕩',
+        'parts': [
+            (1, 1, 26, '2hlxPnaaDyM'),
+            (2, 1, 27, '_FJyI1UYrA8'),
+        ],
+    },
+    'shi-xiong': {
+        'title': '師兄啊師兄', 'source': '優酷繁中動漫', 'titles': [],
+        'like': 'mu-shen-ji', 'why': '跟《牧神記》一樣帶點幽默',
+        'parts': [(1, 1, 90, '1lSWvN57tqA')],
     },
 }
 

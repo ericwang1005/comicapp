@@ -11,11 +11,17 @@
     <iframe class="player" src="https://www.youtube-nocookie.com/embed/{{ current.id }}"
             title="{{ series.title }} {{ current.label }}" referrerpolicy="strict-origin-when-cross-origin"
             allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
-    <p class="player-note">來源：{{ series.info }}官方頻道。<a href="https://www.youtube.com/watch?v={{ current.id }}">無法播放時到 YouTube 看</a></p>
+    <p class="player-note">來源：{{ series.source }}官方頻道。<a href="https://www.youtube.com/watch?v={{ current.id }}">無法播放時到 YouTube 看</a></p>
     <ul class="parts">
         {% for part in series.parts %}
         <li><a href="?v={{ part.id }}"{% if part.id == current.id %} aria-current="true"{% endif %}>{{ part.label }}</a></li>
         {% endfor %}
+    </ul>
+    <div class="page-head">
+        <h2>接著看</h2>
+    </div>
+    <ul class="comic-grid video-grid">
+        {% for comic in similar %}{% include '_comic_card.html' %}{% endfor %}
     </ul>
     <p class="notice"><a href="{% url 'video:list' %}">回影片列表</a></p>
 {% endblock %}

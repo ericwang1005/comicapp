@@ -65,7 +65,8 @@ class PageTests(LoggedInTestCase):
         Video.objects.create(series='xian-ni', season=1, first=171, last=171, youtube_id='newEpisode1')
         resp = self.client.get('/video/xian-ni/')
         self.assertContains(resp, '第 171 集')
-        self.assertNotContains(resp, '季')  # 只有一季就不寫第幾季
+        # 只有一季就不寫第幾季
+        self.assertNotIn('季', ''.join(p['label'] for p in resp.context['series']['parts']) + resp.context['current']['label'])
         self.assertContains(self.client.get('/video/'), '更新至第 171 集')
 
     def test_hidden_duplicate_and_unknown_series_are_not_listed(self):
@@ -114,6 +115,63 @@ class PageTests(LoggedInTestCase):
         self.assertContains(resp, 'href="/video/xian-ni/"')
         self.assertContains(resp, '更新至第 170 集')
         self.assertContains(self.client.get('/video/'), 'name="op" value="remove"', count=1)
+
+
+class RecommendTests(LoggedInTestCase):
+    RECOMMENDED = [slug for slug, s in SERIES.items() if 'like' in s]
+
+    def test_catalog_entries_are_complete(self):
+        self.assertTrue(self.RECOMMENDED)
+        ids = [part[3] for s in SERIES.values() for part in s['parts']]
+        self.assertEqual(len(ids), len(set(ids)))
+        for slug in self.RECOMMENDED:
+            with self.subTest(slug=slug):
+                series = SERIES[slug]
+                self.assertNotIn('like', SERIES[series['like']])  # 要對應到主要在看的作品
+                self.assertTrue(series['why'])
+                self.assertEqual(series['titles'], [])  # 不每日更新
+                self.assertIn(series['source'], CHANNELS)
+                # 每一季從第 1 集開始、中間不缺集
+                for season in {part[0] for part in series['parts']}:
+                    reached = 0
+                    for _, first, last, _ in sorted(p for p in series['parts'] if p[0] == season):
+                        self.assertLessEqual(first, reached + 1)
+                        reached = max(reached, last)
+
+    def test_list_separates_recommendations(self):
+        resp = self.client.get('/video/')
+        self.assertEqual([c['slug'] for c in resp.context['recommended']], self.RECOMMENDED)
+        self.assertEqual([c['slug'] for c in resp.context['videos']], ['xian-ni', 'cang-yuan-tu', 'mu-shen-ji'])
+        self.assertContains(resp, '共 3 部')
+        self.assertContains(resp, '跟《仙逆》同作者')
+
+    def test_recommendation_does_not_claim_to_be_updated(self):
+        """推薦作品不會每日更新，不能寫「更新至」。"""
+        cards = {c['slug']: c for c in self.client.get('/video/').context['recommended']}
+        self.assertEqual(cards['yi-nian-yong-heng']['new_update'], '第 1–165 集')
+        self.assertEqual(cards['jian-lai']['new_update'], '共 2 季')
+
+    def test_player_page_suggests_similar_series(self):
+        for slug, expected in (('xian-ni', ['yi-nian-yong-heng', 'fan-ren', 'zhu-xian']),
+                               # 這一類在目錄裡不是排第一，拿掉排序就會錯
+                               ('cang-yuan-tu', ['tun-shi-xing-kong', 'yi-nian-yong-heng', 'fan-ren']),
+                               # 同一類的排前面，而且不會推薦自己
+                               ('fan-ren', ['yi-nian-yong-heng', 'zhu-xian', 'tun-shi-xing-kong'])):
+            with self.subTest(slug=slug):
+                resp = self.client.get(f'/video/{slug}/')
+                self.assertEqual([c['slug'] for c in resp.context['similar']], expected)
+                self.assertContains(resp, f'href="/video/{expected[0]}/"')
+
+    def test_player_page_credits_the_channel(self):
+        self.assertContains(self.client.get('/video/fan-ren/'), '來源：Bilibili 動畫官方頻道')
+
+    def test_recommendation_can_be_saved(self):
+        self.client.post('/favorite/', {'op': 'add', 'url': series_url('fan-ren'), 'title': '凡人修仙傳',
+                                        'img_url': 'https://i.ytimg.com/vi/x/hqdefault.jpg'})
+        self.assertContains(self.client.get('/favorite.html'), 'href="/video/fan-ren/"')
+        for path in ('/video/', '/video/xian-ni/'):
+            with self.subTest(path=path):
+                self.assertContains(self.client.get(path), 'name="op" value="remove"', count=1)
 
 
 class ParseTitleTests(TestCase):
