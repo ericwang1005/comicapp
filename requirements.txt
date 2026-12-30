@@ -10,6 +10,7 @@ fontawesomefree==6.6.0
 gunicorn==26.0.0
 idna==3.18
 lxml==6.1.1
+opencc-python-reimplemented==0.1.7
 packaging==26.2
 psycopg[binary]==3.3.11
 requests==2.34.2

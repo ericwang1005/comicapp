@@ -161,8 +161,17 @@ class SearchCrawlerTests(TestCase):
         mock_get.return_value = self.page(search_item(1))
         self.assertEqual(crawling.search_comic('海賊王'), [
             ['海賊王', 'https://www.manhuaren.com/manhua-1/', '簡介1', 'https://example.com/1.jpg']])
-        self.assertEqual(mock_get.call_args.kwargs['params']['title'], '海賊王')
         self.assertTrue(mock_get.call_args.kwargs['timeout'])
+
+    def test_searches_in_simplified_chinese(self, mock_get):
+        """來源網站的片名是簡體；沒帶中文語言時還會藏起部分作品。"""
+        mock_get.return_value = self.page(search_item(1))
+        for key, sent in [('拳願', '拳愿'), ('進擊的巨人', '进击的巨人'), ('拳愿阿修罗', '拳愿阿修罗'),
+                          ('ワンピース', 'ワンピース'), ('One Piece 2', 'One Piece 2')]:
+            with self.subTest(key):
+                crawling.search_comic(key)
+                self.assertEqual(mock_get.call_args.kwargs['params']['title'], sent)
+                self.assertTrue(mock_get.call_args.kwargs['headers']['Accept-Language'].startswith('zh-TW'))
 
     def test_empty_list_is_no_result(self, mock_get):
         mock_get.return_value = self.page()
