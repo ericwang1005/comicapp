@@ -8,6 +8,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 from django.core.cache import cache
+from opencc import OpenCC
 
 logger = logging.getLogger(__name__)
 
@@ -17,16 +18,17 @@ HEADERS = {
 TIMEOUT = (5, 10)  # 連線、讀取的秒數上限，避免卡住整個 worker
 SEARCH_CACHE_SECONDS = 10 * 60
 LIST_PAGES = 5  # 一頁 21 部
-# 沒帶語言或簡體中文優先時，來源網站會藏起部分作品的章節
-CHAPTER_HEADERS = {**HEADERS, 'Accept-Language': 'zh-TW,zh;q=0.9'}
+# 沒帶語言或簡體中文優先時，來源網站會藏起部分作品的章節，搜尋時連作品都會藏起來
+CHINESE_HEADERS = {**HEADERS, 'Accept-Language': 'zh-TW,zh;q=0.9'}
 CHECK_WORKERS = 4
 CHECK_SECONDS = 180  # build.sh 只給整個指令 300 秒；平常 105 部約 30 秒
 FAVORITE_SECONDS = 40
+to_simplified = OpenCC('t2s').convert
 
 
-def fetch_items(url, list_class, params=None):
+def fetch_items(url, list_class, params=None, headers=HEADERS):
     """取得頁面中 <ul class=list_class> 底下的所有 <li>；連不上或版面改了就丟例外。"""
-    resp = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
+    resp = requests.get(url, params=params, headers=headers, timeout=TIMEOUT)
     resp.raise_for_status()
     resp.encoding = 'utf-8'
     ul = BeautifulSoup(resp.text, 'lxml').find('ul', class_=list_class)
@@ -74,13 +76,15 @@ def parse_list_item(item):
 def search_comic(keys):
     """回傳搜尋結果清單（沒有結果時是空清單）；爬蟲失敗時回傳 None。
     成功的結果會快取，失敗不快取，下次搜尋就能重試。"""
+    # 來源網站的片名是簡體，用繁體（例如「拳願」）常常找不到
+    keys = to_simplified(keys)
     # 關鍵字可能很長或含空白，雜湊後才適合當快取鍵
     cache_key = 'search:' + hashlib.sha256(keys.encode()).hexdigest()
     datas = cache.get(cache_key)
     if datas is not None:
         return datas
     try:
-        items = fetch_items(f'{BASE_URL}/search', 'book-list', {'title': keys, 'language': 1})
+        items = fetch_items(f'{BASE_URL}/search', 'book-list', {'title': keys, 'language': 1}, CHINESE_HEADERS)
         datas = parse_items(items, parse_search_item)
     except (requests.RequestException, ValueError) as e:
         logger.warning('搜尋失敗：%s', e)
@@ -103,7 +107,7 @@ def quick_pick_comic(pages=LIST_PAGES):
 
 def fetch_page(url):
     time.sleep(0.3)  # 不要連續打來源網站
-    resp = requests.get(url, headers=CHAPTER_HEADERS, timeout=TIMEOUT)
+    resp = requests.get(url, headers=CHINESE_HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
     resp.encoding = 'utf-8'
     return resp.text
